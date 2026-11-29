@@ -6,11 +6,10 @@ A plugin that helps you import your notes from Dendron vault with automatic fold
 
 ## Features
 
-- 🗂️ **Automatic Folder Structure Creation** - Converts Dendron's dot-notation to organized folders
-- 📝 **Intelligent File Organization** - Maps common Dendron patterns to logical folder hierarchies
-- ⚙️ **Configurable Import Options** - Customize how files are imported and organized
-- 📋 **Import Guide Generation** - Creates a helpful guide for manual file organization
-- 🔄 **Preserve Original Names** - Option to keep original Dendron filenames
+- 📂 **Reads your vault** - pick your Dendron folder and every `.md` note is imported
+- 🗂️ **Dot-notation to folders** - `a.b.c.md` is written under `a/b/`
+- 🔗 **Links keep working** - full names are kept by default; or use short names and links are rewritten to path form
+- 🛡️ **Never overwrites** - notes that already exist in the destination are skipped and counted
 
 ## Installation
 
@@ -29,90 +28,61 @@ A plugin that helps you import your notes from Dendron vault with automatic fold
 
 ## Usage
 
-### Quick Start
+1. Open the import dialog: click the download icon in the ribbon, or run "Import from Dendron Vault" from the Command Palette.
+2. Click the folder picker and choose the folder that holds your Dendron `.md` files.
+3. Choose the destination folder in your Obsidian vault (default `Imported from Dendron`).
+4. Click **Import**. A final notice reports how many notes were imported, skipped and ignored.
 
-1. **Open the Import Dialog**
-   - Click the download icon in the ribbon, OR
-   - Use Command Palette: "Import from Dendron Vault"
+The picker uses your system's folder dialog and reads the files in the browser, so it works on desktop and mobile and never writes outside your Obsidian vault.
 
-2. **Configure Import Settings**  
-   - Specify your Dendron vault path (folder containing .md files)
-   - Choose destination folder in your Obsidian vault
-   - Toggle import options as needed
+### Conversion rules
 
-3. **Run Import**
-   - Click "Import" to create the folder structure
-   - Follow the generated import guide for file organization
+- Each dot in a note name becomes a folder level; the last part is the note.
+- Only `.md` notes are imported. `root.md`, `*.schema.yml`, images and hidden folders (such as `.git`) are ignored.
+- Note contents and frontmatter are copied as they are. With **Preserve Original Filenames** off, wikilinks are rewritten as described below.
+- Folder names are the dot segments as written; characters Obsidian does not allow in names (`\ / : * ? " < > |`) become `-`.
+- A note that already exists at the target path is never overwritten.
 
-### Folder Structure Mapping
+### Preserve Original Filenames
 
-The plugin automatically maps Dendron's dot-notation patterns to organized folders:
+| Setting | `snippets.sql-server.foo.md` is written to | Links |
+|---------|--------------------------------------------|-------|
+| On (default) | `snippets/sql-server/snippets.sql-server.foo.md` | `[[snippets.sql-server.foo]]` still resolves, no rewriting |
+| Off | `snippets/sql-server/foo.md` | `[[snippets.sql-server.foo]]` becomes `[[snippets/sql-server/foo]]` |
 
-| Dendron Pattern | Obsidian Folder |
-|-----------------|-----------------|
-| `courses.doing.*` | **Courses/Doing/** |
-| `courses.done.*` | **Courses/Done/** |
-| `courses.todo.*` | **Courses/Todo/** |
-| `daily.journal.*` | **Daily/** |
-| `pro.doing.*` | **Projects/Doing/** |
-| `pro.done.*` | **Projects/Done/** |
-| `pro.ideas.*` | **Projects/Ideas/** |
-| `web.resources.authentication.*` | **Web-Resources/Authentication/** |
-| `web.resources.css.*` | **Web-Resources/CSS/** |
-| `web.resources.react.*` | **Web-Resources/React/** |
-| `gw.education.*` | **Guidewire/Education/** |
-| `boilerplates.*` | **Boilerplates/** |
-| `testing.*` | **Testing/** |
-| `git.*` | **Technical/Git/** |
-| `interviews.*` | **Interviews/** |
-| `jobs.*` | **Jobs/** |
-| Other files | **References/** |
-
-### Import Process
-
-1. **Folder Structure Creation** - Plugin creates organized folder hierarchy
-2. **Import Guide Generation** - Detailed guide with mapping instructions  
-3. **Manual File Copy** - Copy your .md files to appropriate folders
-4. **Link Updates** - Update internal links to match new locations
+Link forms handled when rewriting: `[[a.b.c]]`, `[[alias|a.b.c]]`, `[[a.b.c#anchor]]`, embeds (`![[a.b.c]]`) and `[[dendron://vault/a.b.c]]`.
 
 ## Settings
 
 Access plugin settings via **Settings > Dendron Importer**:
 
-- **Default Import Folder** - Base folder name for imports
-- **Preserve Original Filenames** - Keep dot-notation names vs readable names
-- **Create Date-based Folders** - Organize daily entries by date
+- **Default Import Folder** - Base folder for imports
+- **Preserve Original Filenames** - Keep full Dendron names (on) or use only the last part and rewrite links (off)
 
-## Examples
+## Example
 
-### Before (Dendron)
+Dendron vault:
 ```
 vault/
-├── courses.doing.react.md
 ├── daily.journal.2023.01.15.md
-├── pro.doing.website-redesign.md
-├── web.resources.css.flexbox-guide.md
-└── git.commands.cheatsheet.md
+├── snippets.sql-server.foo.md
+├── snippets.sql-server.bar.md
+├── snippets.git.rebase.md
+└── root.md
 ```
 
-### After (Organized Structure)
+Obsidian result with the default settings:
 ```
 Imported from Dendron/
-├── Courses/
-│   └── Doing/
-│       └── courses.doing.react.md
-├── Daily/
-│   └── daily.journal.2023.01.15.md
-├── Projects/
-│   └── Doing/
-│       └── pro.doing.website-redesign.md
-├── Web-Resources/
-│   └── CSS/
-│       └── web.resources.css.flexbox-guide.md
-└── Technical/
-    └── Git/
-        └── git.commands.cheatsheet.md
+├── daily/journal/2023/01/daily.journal.2023.01.15.md
+└── snippets/
+    ├── git/snippets.git.rebase.md
+    └── sql-server/
+        ├── snippets.sql-server.foo.md
+        └── snippets.sql-server.bar.md
 ```
+
+`root.md` is ignored.
 
 ## Development
 
@@ -124,24 +94,29 @@ git clone https://github.com/luisabellan/dendron-obsidian-importer.git
 cd dendron-obsidian-importer
 
 # Install dependencies
-npm install
+pnpm install
 
 # Start development mode
-npm run dev
+pnpm dev
+
+# Run the unit tests
+pnpm test
 ```
 
 ### Building
 
 ```bash
 # Build for production
-npm run build
+pnpm build
 ```
 
 ### Project Structure
 
 ```
 dendron-obsidian-importer/
-├── main.ts              # Main plugin code
+├── main.ts              # Plugin UI and import flow
+├── convert.ts           # Pure name and link conversion
+├── convert.test.ts      # Unit tests (vitest)
 ├── manifest.json        # Plugin metadata
 ├── styles.css          # Plugin styles
 ├── package.json        # Dependencies
@@ -162,28 +137,17 @@ Contributions are welcome! Please:
 
 ### Roadmap
 
-- [ ] **File Content Analysis** - Automatically categorize uncategorized files
-- [ ] **Link Update Automation** - Automatically update internal links
-- [ ] **Batch Import** - Import multiple Dendron vaults
-- [ ] **Custom Mapping Rules** - User-defined folder mapping patterns
 - [ ] **Asset Import** - Handle images and attachments
 - [ ] **Tag Preservation** - Convert Dendron tags to Obsidian tags
+- [ ] **Custom Mapping Rules** - User-defined folder mapping patterns
 
 ## Troubleshooting
 
-### Common Issues
+**Nothing was imported** - Pick the folder that directly contains the `.md` files (in a Dendron workspace this is usually `vault/`). The dialog shows how many markdown files it found.
 
-**Q: Import button doesn't work**
-A: Ensure you've specified a valid Dendron vault path containing .md files
+**"skipped (already exist)"** - A note with the same target path is already in the destination; it was left untouched. Import into a new folder to compare.
 
-**Q: Folders aren't created**
-A: Check Obsidian permissions and ensure the destination folder name is valid
-
-**Q: Files aren't in the right folders**
-A: Review the import guide and mapping table - some manual organization may be needed
-
-**Q: Plugin doesn't appear**
-A: Restart Obsidian and ensure the plugin is enabled in Community Plugins
+**Plugin doesn't appear** - Restart Obsidian and ensure the plugin is enabled in Community Plugins.
 
 ### Getting Help
 

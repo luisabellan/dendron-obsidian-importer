@@ -1,29 +1,27 @@
-import { 
-    App, 
-    Modal, 
-    Notice, 
-    Plugin, 
+import {
+    App,
+    Modal,
+    Notice,
+    Plugin,
     PluginSettingTab,
-    Setting, 
-    TFile, 
-    TFolder
+    Setting,
+    normalizePath
 } from 'obsidian';
+import { rewriteWikilinks, targetPath } from './convert';
 
 interface DendronImporterSettings {
     defaultImportFolder: string;
     preserveOriginalNames: boolean;
-    createDateFolders: boolean;
 }
 
 const DEFAULT_SETTINGS: DendronImporterSettings = {
     defaultImportFolder: 'Imported from Dendron',
-    preserveOriginalNames: false,
-    createDateFolders: true
+    preserveOriginalNames: true
 }
 
 class DendronImportModal extends Modal {
     plugin: DendronImporterPlugin;
-    dendronPath: string = '';
+    files: File[] = [];
     importFolder: string = '';
 
     constructor(app: App, plugin: DendronImporterPlugin) {
@@ -36,17 +34,19 @@ class DendronImportModal extends Modal {
         const { contentEl } = this;
         contentEl.createEl('h2', { text: 'Import from Dendron Vault' });
 
-        // Dendron vault path input
-        new Setting(contentEl)
-            .setName('Dendron Vault Path')
-            .setDesc('Path to your Dendron vault folder (containing .md files)')
-            .addText(text => {
-                text.setPlaceholder('/path/to/dendron/vault')
-                    .setValue(this.dendronPath)
-                    .onChange(async (value) => {
-                        this.dendronPath = value;
-                    });
-            });
+        // Dendron vault folder picker
+        const pickerSetting = new Setting(contentEl)
+            .setName('Dendron vault folder')
+            .setDesc('Pick the folder that contains your Dendron .md notes');
+        const pickedLabel = pickerSetting.descEl.createDiv({ text: 'No folder selected' });
+        const input = pickerSetting.controlEl.createEl('input', { type: 'file' });
+        input.setAttribute('webkitdirectory', '');
+        input.setAttribute('multiple', '');
+        input.addEventListener('change', () => {
+            this.files = Array.from(input.files ?? []);
+            const notes = this.files.filter(f => f.name.toLowerCase().endsWith('.md')).length;
+            pickedLabel.setText(`${this.files.length} files found (${notes} markdown)`);
+        });
 
         // Import destination folder
         new Setting(contentEl)
@@ -63,22 +63,11 @@ class DendronImportModal extends Modal {
         // Options
         new Setting(contentEl)
             .setName('Preserve Original Filenames')
-            .setDesc('Keep Dendron dot-notation filenames instead of converting to readable names')
+            .setDesc('On: keep full Dendron names (a.b.c.md in folder a/b) so links keep working. Off: use the last part (c.md) and rewrite links to a/b/c')
             .addToggle(toggle => {
                 toggle.setValue(this.plugin.settings.preserveOriginalNames)
                     .onChange(async (value) => {
                         this.plugin.settings.preserveOriginalNames = value;
-                        await this.plugin.saveSettings();
-                    });
-            });
-
-        new Setting(contentEl)
-            .setName('Create Date-based Folders')
-            .setDesc('Organize daily journal entries by date')
-            .addToggle(toggle => {
-                toggle.setValue(this.plugin.settings.createDateFolders)
-                    .onChange(async (value) => {
-                        this.plugin.settings.createDateFolders = value;
                         await this.plugin.saveSettings();
                     });
             });
@@ -91,13 +80,13 @@ class DendronImportModal extends Modal {
 
         const importBtn = buttonContainer.createEl('button', { text: 'Import', cls: 'mod-cta' });
         importBtn.addEventListener('click', async () => {
-            if (!this.dendronPath.trim()) {
-                new Notice('Please specify a Dendron vault path');
+            if (this.files.length === 0) {
+                new Notice('Please pick your Dendron vault folder');
                 return;
             }
-            
+
             this.close();
-            await this.plugin.importFromDendron(this.dendronPath, this.importFolder);
+            await this.plugin.importFromDendron(this.files, this.importFolder);
         });
     }
 
@@ -133,133 +122,57 @@ export default class DendronImporterPlugin extends Plugin {
         new DendronImportModal(this.app, this).open();
     }
 
-    async importFromDendron(dendronPath: string, importFolder: string) {
+    async importFromDendron(files: File[], importFolder: string) {
         try {
             new Notice('Starting Dendron import...');
+            const preserve = this.settings.preserveOriginalNames;
+            const root = normalizePath(importFolder.trim() || DEFAULT_SETTINGS.defaultImportFolder);
 
-            // Since we're in a browser context, we need to work with files provided by the user
-            // For now, we'll create a simulated import based on common Dendron patterns
-            await this.createDendronFolderStructure(importFolder);
-            
-            new Notice('Dendron folder structure created! Please manually copy your .md files to the appropriate folders.');
-            
+            let imported = 0;
+            let skipped = 0;
+            let ignored = 0;
+
+            for (const file of files) {
+                const relPath = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
+                const hidden = relPath.split('/').some(part => part.startsWith('.'));
+                const target = hidden ? null : targetPath(file.name, preserve);
+                if (!target) {
+                    ignored++;
+                    continue;
+                }
+
+                const folderPath = normalizePath(target.folder ? `${root}/${target.folder}` : root);
+                const filePath = normalizePath(`${folderPath}/${target.fileName}`);
+                if (this.app.vault.getAbstractFileByPath(filePath)) {
+                    skipped++;
+                    continue;
+                }
+
+                try {
+                    const text = await file.text();
+                    await this.createFolderSafely(folderPath);
+                    await this.app.vault.create(filePath, preserve ? text : rewriteWikilinks(text));
+                    imported++;
+                } catch (error) {
+                    console.error('Could not import', relPath, error);
+                    skipped++;
+                }
+            }
+
+            new Notice(`Imported ${imported}, skipped ${skipped} (already exist or failed), ignored ${ignored} non-note files`);
         } catch (error) {
             console.error('Import failed:', error);
             new Notice('Import failed: ' + error.message);
         }
     }
 
-    async createDendronFolderStructure(basePath: string) {
-        const structure = [
-            `${basePath}/Courses/Doing`,
-            `${basePath}/Courses/Done`, 
-            `${basePath}/Courses/Todo`,
-            `${basePath}/Daily`,
-            `${basePath}/Projects/Doing`,
-            `${basePath}/Projects/Done`,
-            `${basePath}/Projects/Ideas`,
-            `${basePath}/Web-Resources/Authentication`,
-            `${basePath}/Web-Resources/CSS`,
-            `${basePath}/Web-Resources/Docker`,
-            `${basePath}/Web-Resources/GraphQL`,
-            `${basePath}/Web-Resources/NextJS`,
-            `${basePath}/Web-Resources/React`,
-            `${basePath}/Web-Resources/Testing`,
-            `${basePath}/Web-Resources/General`,
-            `${basePath}/Guidewire/Education`,
-            `${basePath}/Guidewire/Training`,
-            `${basePath}/Boilerplates`,
-            `${basePath}/Testing`,
-            `${basePath}/Technical/Git`,
-            `${basePath}/Technical/Database`,
-            `${basePath}/Technical/Languages`,
-            `${basePath}/Interviews`,
-            `${basePath}/Jobs`,
-            `${basePath}/References`
-        ];
-
-        for (const folderPath of structure) {
-            await this.createFolderSafely(folderPath);
-        }
-
-        // Create a guide file
-        const guideContent = `# Dendron Import Guide
-
-This folder structure has been created to match common Dendron organizational patterns.
-
-## Folder Mapping Guide
-
-### Dendron Pattern → Obsidian Folder
-- \`courses.doing.*\` → **Courses/Doing/**
-- \`courses.done.*\` → **Courses/Done/**
-- \`courses.todo.*\` → **Courses/Todo/**
-- \`daily.journal.*\` → **Daily/**
-- \`pro.doing.*\` → **Projects/Doing/**
-- \`pro.done.*\` → **Projects/Done/**
-- \`pro.ideas.*\` → **Projects/Ideas/**
-- \`web.resources.authentication.*\` → **Web-Resources/Authentication/**
-- \`web.resources.css.*\` → **Web-Resources/CSS/**
-- \`web.resources.docker.*\` → **Web-Resources/Docker/**
-- \`web.resources.graphql.*\` → **Web-Resources/GraphQL/**
-- \`web.resources.nextjs.*\` → **Web-Resources/NextJS/**
-- \`web.resources.react.*\` → **Web-Resources/React/**
-- \`web.resources.testing.*\` → **Web-Resources/Testing/**
-- \`gw.education.*\` → **Guidewire/Education/**
-- \`gw.training.*\` → **Guidewire/Training/**
-- \`boilerplates.*\` → **Boilerplates/**
-- \`testing.*\` → **Testing/**
-- \`git.*\` → **Technical/Git/**
-- \`knex.*\`, \`db.*\` → **Technical/Database/**
-- \`java.*\`, \`python.*\`, \`lan.*\` → **Technical/Languages/**
-- \`interviews.*\` → **Interviews/**
-- \`jobs.*\` → **Jobs/**
-- Other files → **References/**
-
-## Manual Import Steps
-
-1. **Copy your Dendron .md files** from your Dendron vault
-2. **Place them in the appropriate folders** based on the mapping above
-3. **Rename files** if desired (remove dot-notation prefixes)
-4. **Update internal links** to match new file locations
-5. **Delete this guide** when import is complete
-
-## Tips
-
-- Use Obsidian's "Move file to another folder" feature for easy reorganization
-- The "Quick Switcher" (Ctrl/Cmd+O) helps find files quickly
-- Consider using tags to maintain Dendron-style organization
-`;
-
-        await this.app.vault.create(`${basePath}/IMPORT_GUIDE.md`, guideContent);
-    }
-
-    async createFolderSafely(folderPath: string): Promise<TFolder | null> {
-        try {
-            const existingFolder = this.app.vault.getAbstractFileByPath(folderPath);
-            if (existingFolder instanceof TFolder) {
-                return existingFolder;
+    async createFolderSafely(folderPath: string): Promise<void> {
+        let currentPath = '';
+        for (const part of folderPath.split('/').filter(p => p.length > 0)) {
+            currentPath = currentPath ? `${currentPath}/${part}` : part;
+            if (this.app.vault.getAbstractFileByPath(currentPath) === null) {
+                await this.app.vault.createFolder(currentPath);
             }
-            
-            return await this.app.vault.createFolder(folderPath);
-        } catch (error) {
-            // Folder might already exist or parent doesn't exist
-            // Try to create parent folders first
-            const parts = folderPath.split('/').filter(part => part.length > 0);
-            let currentPath = '';
-            
-            for (const part of parts) {
-                currentPath = currentPath ? `${currentPath}/${part}` : part;
-                try {
-                    const existing = this.app.vault.getAbstractFileByPath(currentPath);
-                    if (!(existing instanceof TFolder) && existing === null) {
-                        await this.app.vault.createFolder(currentPath);
-                    }
-                } catch (e) {
-                    console.warn('Could not create folder:', currentPath, e);
-                }
-            }
-            
-            return null;
         }
     }
 
@@ -299,21 +212,11 @@ class DendronImporterSettingTab extends PluginSettingTab {
 
         new Setting(containerEl)
             .setName('Preserve Original Filenames')
-            .setDesc('Keep Dendron dot-notation filenames instead of converting to readable names')
+            .setDesc('On: keep full Dendron names (a.b.c.md in folder a/b) so links keep working. Off: use the last part (c.md) and rewrite links to a/b/c')
             .addToggle(toggle => toggle
                 .setValue(this.plugin.settings.preserveOriginalNames)
                 .onChange(async (value) => {
                     this.plugin.settings.preserveOriginalNames = value;
-                    await this.plugin.saveSettings();
-                }));
-
-        new Setting(containerEl)
-            .setName('Create Date-based Folders')
-            .setDesc('Organize daily journal entries in date-based subfolders')
-            .addToggle(toggle => toggle
-                .setValue(this.plugin.settings.createDateFolders)
-                .onChange(async (value) => {
-                    this.plugin.settings.createDateFolders = value;
                     await this.plugin.saveSettings();
                 }));
     }
