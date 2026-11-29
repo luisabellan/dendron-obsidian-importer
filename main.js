@@ -27,15 +27,58 @@ __export(main_exports, {
 });
 module.exports = __toCommonJS(main_exports);
 var import_obsidian = require("obsidian");
+
+// convert.ts
+var ILLEGAL_CHARS = /[\\/:*?"<>|]/g;
+function sanitize(segment) {
+  return segment.replace(ILLEGAL_CHARS, "-");
+}
+function parseDendronName(fileName) {
+  if (!fileName.toLowerCase().endsWith(".md"))
+    return null;
+  const base = fileName.slice(0, -3);
+  if (base === "" || base === "root")
+    return null;
+  const segments = base.split(".").filter((s) => s.length > 0);
+  return segments.length > 0 ? segments : null;
+}
+function targetPath(fileName, preserveOriginalNames) {
+  const segments = parseDendronName(fileName);
+  if (!segments)
+    return null;
+  const folder = segments.slice(0, -1).map(sanitize).join("/");
+  const leaf = segments[segments.length - 1];
+  return {
+    folder,
+    fileName: preserveOriginalNames ? sanitize(fileName) : `${sanitize(leaf)}.md`
+  };
+}
+function rewriteWikilinks(content) {
+  return content.replace(/\[\[([^\[\]\n]+)\]\]/g, (match, inner) => {
+    const pipe = inner.indexOf("|");
+    const alias = pipe >= 0 ? inner.slice(0, pipe + 1) : "";
+    let target = pipe >= 0 ? inner.slice(pipe + 1) : inner;
+    const hash = target.indexOf("#");
+    const anchor = hash >= 0 ? target.slice(hash) : "";
+    if (hash >= 0)
+      target = target.slice(0, hash);
+    target = target.replace(/^dendron:\/\/[^/]+\//, "");
+    if (!target.includes("."))
+      return match;
+    const path = target.split(".").filter((s) => s.length > 0).map(sanitize).join("/");
+    return `[[${alias}${path}${anchor}]]`;
+  });
+}
+
+// main.ts
 var DEFAULT_SETTINGS = {
   defaultImportFolder: "Imported from Dendron",
-  preserveOriginalNames: false,
-  createDateFolders: true
+  preserveOriginalNames: true
 };
 var DendronImportModal = class extends import_obsidian.Modal {
   constructor(app, plugin) {
     super(app);
-    this.dendronPath = "";
+    this.files = [];
     this.importFolder = "";
     this.plugin = plugin;
     this.importFolder = plugin.settings.defaultImportFolder;
@@ -43,25 +86,25 @@ var DendronImportModal = class extends import_obsidian.Modal {
   onOpen() {
     const { contentEl } = this;
     contentEl.createEl("h2", { text: "Import from Dendron Vault" });
-    new import_obsidian.Setting(contentEl).setName("Dendron Vault Path").setDesc("Path to your Dendron vault folder (containing .md files)").addText((text) => {
-      text.setPlaceholder("/path/to/dendron/vault").setValue(this.dendronPath).onChange(async (value) => {
-        this.dendronPath = value;
-      });
+    const pickerSetting = new import_obsidian.Setting(contentEl).setName("Dendron vault folder").setDesc("Pick the folder that contains your Dendron .md notes");
+    const pickedLabel = pickerSetting.descEl.createDiv({ text: "No folder selected" });
+    const input = pickerSetting.controlEl.createEl("input", { type: "file" });
+    input.setAttribute("webkitdirectory", "");
+    input.setAttribute("multiple", "");
+    input.addEventListener("change", () => {
+      var _a;
+      this.files = Array.from((_a = input.files) != null ? _a : []);
+      const notes = this.files.filter((f) => f.name.toLowerCase().endsWith(".md")).length;
+      pickedLabel.setText(`${this.files.length} files found (${notes} markdown)`);
     });
     new import_obsidian.Setting(contentEl).setName("Import Destination").setDesc("Folder where imported files will be organized").addText((text) => {
       text.setPlaceholder("Imported Dendron Notes").setValue(this.importFolder).onChange(async (value) => {
         this.importFolder = value;
       });
     });
-    new import_obsidian.Setting(contentEl).setName("Preserve Original Filenames").setDesc("Keep Dendron dot-notation filenames instead of converting to readable names").addToggle((toggle) => {
+    new import_obsidian.Setting(contentEl).setName("Preserve Original Filenames").setDesc("On: keep full Dendron names (a.b.c.md in folder a/b) so links keep working. Off: use the last part (c.md) and rewrite links to a/b/c").addToggle((toggle) => {
       toggle.setValue(this.plugin.settings.preserveOriginalNames).onChange(async (value) => {
         this.plugin.settings.preserveOriginalNames = value;
-        await this.plugin.saveSettings();
-      });
-    });
-    new import_obsidian.Setting(contentEl).setName("Create Date-based Folders").setDesc("Organize daily journal entries by date").addToggle((toggle) => {
-      toggle.setValue(this.plugin.settings.createDateFolders).onChange(async (value) => {
-        this.plugin.settings.createDateFolders = value;
         await this.plugin.saveSettings();
       });
     });
@@ -69,12 +112,12 @@ var DendronImportModal = class extends import_obsidian.Modal {
     buttonContainer.createEl("button", { text: "Cancel" }).addEventListener("click", () => this.close());
     const importBtn = buttonContainer.createEl("button", { text: "Import", cls: "mod-cta" });
     importBtn.addEventListener("click", async () => {
-      if (!this.dendronPath.trim()) {
-        new import_obsidian.Notice("Please specify a Dendron vault path");
+      if (this.files.length === 0) {
+        new import_obsidian.Notice("Please pick your Dendron vault folder");
         return;
       }
       this.close();
-      await this.plugin.importFromDendron(this.dendronPath, this.importFolder);
+      await this.plugin.importFromDendron(this.files, this.importFolder);
     });
   }
   onClose() {
@@ -98,117 +141,51 @@ var DendronImporterPlugin = class extends import_obsidian.Plugin {
   showImportModal() {
     new DendronImportModal(this.app, this).open();
   }
-  async importFromDendron(dendronPath, importFolder) {
+  async importFromDendron(files, importFolder) {
     try {
       new import_obsidian.Notice("Starting Dendron import...");
-      await this.createDendronFolderStructure(importFolder);
-      new import_obsidian.Notice("Dendron folder structure created! Please manually copy your .md files to the appropriate folders.");
+      const preserve = this.settings.preserveOriginalNames;
+      const root = (0, import_obsidian.normalizePath)(importFolder.trim() || DEFAULT_SETTINGS.defaultImportFolder);
+      let imported = 0;
+      let skipped = 0;
+      let ignored = 0;
+      for (const file of files) {
+        const relPath = file.webkitRelativePath || file.name;
+        const hidden = relPath.split("/").some((part) => part.startsWith("."));
+        const target = hidden ? null : targetPath(file.name, preserve);
+        if (!target) {
+          ignored++;
+          continue;
+        }
+        const folderPath = (0, import_obsidian.normalizePath)(target.folder ? `${root}/${target.folder}` : root);
+        const filePath = (0, import_obsidian.normalizePath)(`${folderPath}/${target.fileName}`);
+        if (this.app.vault.getAbstractFileByPath(filePath)) {
+          skipped++;
+          continue;
+        }
+        try {
+          const text = await file.text();
+          await this.createFolderSafely(folderPath);
+          await this.app.vault.create(filePath, preserve ? text : rewriteWikilinks(text));
+          imported++;
+        } catch (error) {
+          console.error("Could not import", relPath, error);
+          skipped++;
+        }
+      }
+      new import_obsidian.Notice(`Imported ${imported}, skipped ${skipped} (already exist or failed), ignored ${ignored} non-note files`);
     } catch (error) {
       console.error("Import failed:", error);
       new import_obsidian.Notice("Import failed: " + error.message);
     }
   }
-  async createDendronFolderStructure(basePath) {
-    const structure = [
-      `${basePath}/Courses/Doing`,
-      `${basePath}/Courses/Done`,
-      `${basePath}/Courses/Todo`,
-      `${basePath}/Daily`,
-      `${basePath}/Projects/Doing`,
-      `${basePath}/Projects/Done`,
-      `${basePath}/Projects/Ideas`,
-      `${basePath}/Web-Resources/Authentication`,
-      `${basePath}/Web-Resources/CSS`,
-      `${basePath}/Web-Resources/Docker`,
-      `${basePath}/Web-Resources/GraphQL`,
-      `${basePath}/Web-Resources/NextJS`,
-      `${basePath}/Web-Resources/React`,
-      `${basePath}/Web-Resources/Testing`,
-      `${basePath}/Web-Resources/General`,
-      `${basePath}/Guidewire/Education`,
-      `${basePath}/Guidewire/Training`,
-      `${basePath}/Boilerplates`,
-      `${basePath}/Testing`,
-      `${basePath}/Technical/Git`,
-      `${basePath}/Technical/Database`,
-      `${basePath}/Technical/Languages`,
-      `${basePath}/Interviews`,
-      `${basePath}/Jobs`,
-      `${basePath}/References`
-    ];
-    for (const folderPath of structure) {
-      await this.createFolderSafely(folderPath);
-    }
-    const guideContent = `# Dendron Import Guide
-
-This folder structure has been created to match common Dendron organizational patterns.
-
-## Folder Mapping Guide
-
-### Dendron Pattern \u2192 Obsidian Folder
-- \`courses.doing.*\` \u2192 **Courses/Doing/**
-- \`courses.done.*\` \u2192 **Courses/Done/**
-- \`courses.todo.*\` \u2192 **Courses/Todo/**
-- \`daily.journal.*\` \u2192 **Daily/**
-- \`pro.doing.*\` \u2192 **Projects/Doing/**
-- \`pro.done.*\` \u2192 **Projects/Done/**
-- \`pro.ideas.*\` \u2192 **Projects/Ideas/**
-- \`web.resources.authentication.*\` \u2192 **Web-Resources/Authentication/**
-- \`web.resources.css.*\` \u2192 **Web-Resources/CSS/**
-- \`web.resources.docker.*\` \u2192 **Web-Resources/Docker/**
-- \`web.resources.graphql.*\` \u2192 **Web-Resources/GraphQL/**
-- \`web.resources.nextjs.*\` \u2192 **Web-Resources/NextJS/**
-- \`web.resources.react.*\` \u2192 **Web-Resources/React/**
-- \`web.resources.testing.*\` \u2192 **Web-Resources/Testing/**
-- \`gw.education.*\` \u2192 **Guidewire/Education/**
-- \`gw.training.*\` \u2192 **Guidewire/Training/**
-- \`boilerplates.*\` \u2192 **Boilerplates/**
-- \`testing.*\` \u2192 **Testing/**
-- \`git.*\` \u2192 **Technical/Git/**
-- \`knex.*\`, \`db.*\` \u2192 **Technical/Database/**
-- \`java.*\`, \`python.*\`, \`lan.*\` \u2192 **Technical/Languages/**
-- \`interviews.*\` \u2192 **Interviews/**
-- \`jobs.*\` \u2192 **Jobs/**
-- Other files \u2192 **References/**
-
-## Manual Import Steps
-
-1. **Copy your Dendron .md files** from your Dendron vault
-2. **Place them in the appropriate folders** based on the mapping above
-3. **Rename files** if desired (remove dot-notation prefixes)
-4. **Update internal links** to match new file locations
-5. **Delete this guide** when import is complete
-
-## Tips
-
-- Use Obsidian's "Move file to another folder" feature for easy reorganization
-- The "Quick Switcher" (Ctrl/Cmd+O) helps find files quickly
-- Consider using tags to maintain Dendron-style organization
-`;
-    await this.app.vault.create(`${basePath}/IMPORT_GUIDE.md`, guideContent);
-  }
   async createFolderSafely(folderPath) {
-    try {
-      const existingFolder = this.app.vault.getAbstractFileByPath(folderPath);
-      if (existingFolder instanceof import_obsidian.TFolder) {
-        return existingFolder;
+    let currentPath = "";
+    for (const part of folderPath.split("/").filter((p) => p.length > 0)) {
+      currentPath = currentPath ? `${currentPath}/${part}` : part;
+      if (this.app.vault.getAbstractFileByPath(currentPath) === null) {
+        await this.app.vault.createFolder(currentPath);
       }
-      return await this.app.vault.createFolder(folderPath);
-    } catch (error) {
-      const parts = folderPath.split("/").filter((part) => part.length > 0);
-      let currentPath = "";
-      for (const part of parts) {
-        currentPath = currentPath ? `${currentPath}/${part}` : part;
-        try {
-          const existing = this.app.vault.getAbstractFileByPath(currentPath);
-          if (!(existing instanceof import_obsidian.TFolder) && existing === null) {
-            await this.app.vault.createFolder(currentPath);
-          }
-        } catch (e) {
-          console.warn("Could not create folder:", currentPath, e);
-        }
-      }
-      return null;
     }
   }
   async loadSettings() {
@@ -231,12 +208,8 @@ var DendronImporterSettingTab = class extends import_obsidian.PluginSettingTab {
       this.plugin.settings.defaultImportFolder = value;
       await this.plugin.saveSettings();
     }));
-    new import_obsidian.Setting(containerEl).setName("Preserve Original Filenames").setDesc("Keep Dendron dot-notation filenames instead of converting to readable names").addToggle((toggle) => toggle.setValue(this.plugin.settings.preserveOriginalNames).onChange(async (value) => {
+    new import_obsidian.Setting(containerEl).setName("Preserve Original Filenames").setDesc("On: keep full Dendron names (a.b.c.md in folder a/b) so links keep working. Off: use the last part (c.md) and rewrite links to a/b/c").addToggle((toggle) => toggle.setValue(this.plugin.settings.preserveOriginalNames).onChange(async (value) => {
       this.plugin.settings.preserveOriginalNames = value;
-      await this.plugin.saveSettings();
-    }));
-    new import_obsidian.Setting(containerEl).setName("Create Date-based Folders").setDesc("Organize daily journal entries in date-based subfolders").addToggle((toggle) => toggle.setValue(this.plugin.settings.createDateFolders).onChange(async (value) => {
-      this.plugin.settings.createDateFolders = value;
       await this.plugin.saveSettings();
     }));
   }
