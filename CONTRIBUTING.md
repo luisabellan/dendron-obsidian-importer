@@ -29,7 +29,10 @@ To try the plugin, build it and copy `main.js`, `manifest.json` and `styles.css`
 pnpm dev     # rebuild main.js on change
 pnpm test    # unit tests (vitest)
 pnpm build   # type-check and production build
+pnpm test:e2e  # end-to-end tests in a real, sandboxed Obsidian (needs a build; downloads about 1.5 GB into .obsidian-cache the first time)
 ```
+
+The end-to-end tests import a fixture Dendron vault (`test/fixtures/dendron-vault`) through the real plugin and check what Obsidian does with it. They download Obsidian (an old and the latest version) into a gitignored cache and never touch your own vaults. Run `pnpm build` first, because the tests load the built `main.js`.
 
 ## Where things live
 
