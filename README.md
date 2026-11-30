@@ -13,18 +13,21 @@ A plugin that helps you import your notes from Dendron vault with automatic fold
 
 ## Installation
 
-### Manual Installation
+Requires Obsidian 1.4.0 or later.
 
-1. Download the latest release from the [releases page](https://github.com/luisabellan/dendron-obsidian-importer/releases)
-2. Extract the plugin files to your vault's plugins folder:
+### From the community directory (recommended)
+
+1. Open the [Dendron Importer listing](https://community.obsidian.md/plugins/dendron-importer) and choose **Add to Obsidian**, or search for "Dendron Importer" in Settings > Community plugins.
+2. Install and enable the plugin.
+
+### Manual installation
+
+1. Download `main.js`, `manifest.json` and `styles.css` from the latest [release](https://github.com/luisabellan/dendron-obsidian-importer/releases).
+2. Put them in your vault's plugins folder:
    ```
    VaultFolder/.obsidian/plugins/dendron-importer/
    ```
-3. Reload Obsidian and enable the plugin in Settings > Community Plugins
-
-### From Community Plugins
-
-The plugin has been submitted to the Obsidian community directory. Until it is published there, install it manually as described above.
+3. Reload Obsidian and enable the plugin in Settings > Community plugins.
 
 ## Usage
 
