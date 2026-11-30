@@ -5,6 +5,7 @@ import {
     Plugin,
     PluginSettingTab,
     Setting,
+    SettingDefinitionItem,
     normalizePath
 } from 'obsidian';
 import { rewriteWikilinks, targetPath } from './convert';
@@ -192,6 +193,32 @@ class DendronImporterSettingTab extends PluginSettingTab {
     constructor(app: App, plugin: DendronImporterPlugin) {
         super(app, plugin);
         this.plugin = plugin;
+    }
+
+    // Declarative settings (Obsidian 1.13+): makes the settings searchable.
+    // Older versions ignore this and render display() below.
+    getSettingDefinitions(): SettingDefinitionItem[] {
+        return [
+            {
+                name: 'Default Import Folder',
+                desc: 'Default folder name for importing Dendron notes',
+                control: {
+                    type: 'text',
+                    key: 'defaultImportFolder',
+                    placeholder: 'Imported from Dendron',
+                    defaultValue: DEFAULT_SETTINGS.defaultImportFolder
+                }
+            },
+            {
+                name: 'Preserve Original Filenames',
+                desc: 'On: keep full Dendron names (a.b.c.md in folder a/b) so links keep working. Off: use the last part (c.md) and rewrite links to a/b/c',
+                control: {
+                    type: 'toggle',
+                    key: 'preserveOriginalNames',
+                    defaultValue: DEFAULT_SETTINGS.preserveOriginalNames
+                }
+            }
+        ];
     }
 
     display(): void {
