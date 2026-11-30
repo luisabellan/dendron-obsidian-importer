@@ -8,16 +8,8 @@ import {
     SettingDefinitionItem,
     normalizePath
 } from 'obsidian';
-import {
-    MappingRule,
-    convertTags,
-    isAssetPath,
-    parseMappingRules,
-    relativeParts,
-    rewriteAssetLinks,
-    rewriteWikilinks,
-    targetPath
-} from './convert';
+import { parseMappingRules } from './convert';
+import { ImportFile, runImport } from './importer';
 
 interface DendronImporterSettings {
     defaultImportFolder: string;
@@ -166,96 +158,28 @@ export default class DendronImporterPlugin extends Plugin {
     async importFromDendron(files: File[], importFolder: string) {
         try {
             new Notice('Starting Dendron import...');
-            const { preserveOriginalNames: preserve, importAssets, convertTags: doTags } = this.settings;
             const root = normalizePath(importFolder.trim() || DEFAULT_SETTINGS.defaultImportFolder);
-            const parsed = parseMappingRules(this.settings.mappingRules);
-            const rules: MappingRule[] = parsed.rules;
-            if (parsed.errors.length > 0) {
-                new Notice(`Ignored ${parsed.errors.length} invalid mapping rule(s): ${parsed.errors[0]}`);
+            const importFiles: ImportFile[] = files.map(file => ({
+                name: file.name,
+                relPath: (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name,
+                text: () => file.text(),
+                arrayBuffer: () => file.arrayBuffer(),
+            }));
+            const vault = this.app.vault;
+            const result = await runImport(importFiles, root, this.settings, {
+                exists: path => vault.getAbstractFileByPath(path) !== null,
+                createFolder: async path => { await vault.createFolder(path); },
+                create: async (path, text) => { await vault.create(path, text); },
+                createBinary: async (path, data) => { await vault.createBinary(path, data); },
+            });
+
+            if (result.ruleErrors.length > 0) {
+                new Notice(`Ignored ${result.ruleErrors.length} invalid mapping rule(s): ${result.ruleErrors[0]}`);
             }
-
-            const relOf = (file: File): string =>
-                (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
-
-            // Assets: files under the vault's top-level assets/ folder.
-            const assetFiles = new Map<string, File>();
-            if (importAssets) {
-                for (const file of files) {
-                    const parts = relativeParts(relOf(file));
-                    if (isAssetPath(parts)) assetFiles.set(parts.join('/'), file);
-                }
-            }
-            const assetPaths = new Set(assetFiles.keys());
-
-            let imported = 0;
-            let skipped = 0;
-            let ignored = 0;
-            let assets = 0;
-
-            for (const [rel, file] of assetFiles) {
-                const filePath = normalizePath(`${root}/${rel}`);
-                if (this.app.vault.getAbstractFileByPath(filePath)) {
-                    skipped++;
-                    continue;
-                }
-                try {
-                    const data = await file.arrayBuffer();
-                    await this.createFolderSafely(filePath.slice(0, filePath.lastIndexOf('/')));
-                    await this.app.vault.createBinary(filePath, data);
-                    assets++;
-                } catch (error) {
-                    console.error('Could not import asset', rel, error);
-                    skipped++;
-                }
-            }
-
-            for (const file of files) {
-                const relPath = relOf(file);
-                const hidden = relPath.split('/').some(part => part.startsWith('.'));
-                const target = hidden ? null : targetPath(file.name, preserve, rules);
-                if (!target) {
-                    if (!assetPaths.has(relativeParts(relPath).join('/'))) ignored++;
-                    continue;
-                }
-
-                const folderPath = normalizePath(target.folder ? `${root}/${target.folder}` : root);
-                const filePath = normalizePath(`${folderPath}/${target.fileName}`);
-                if (this.app.vault.getAbstractFileByPath(filePath)) {
-                    skipped++;
-                    continue;
-                }
-
-                try {
-                    let text = await file.text();
-                    if (!preserve) text = rewriteWikilinks(text, rules);
-                    if (doTags) text = convertTags(text);
-                    if (importAssets) {
-                        const depth = target.folder ? target.folder.split('/').length : 0;
-                        text = rewriteAssetLinks(text, depth, assetPaths);
-                    }
-                    await this.createFolderSafely(folderPath);
-                    await this.app.vault.create(filePath, text);
-                    imported++;
-                } catch (error) {
-                    console.error('Could not import', relPath, error);
-                    skipped++;
-                }
-            }
-
-            new Notice(`Imported ${imported} notes and ${assets} assets, skipped ${skipped} (already exist or failed), ignored ${ignored} other files`);
+            new Notice(`Imported ${result.imported} notes and ${result.assets} assets, skipped ${result.skipped} (already exist or failed), ignored ${result.ignored} other files`);
         } catch (error) {
             console.error('Import failed:', error);
             new Notice('Import failed: ' + (error instanceof Error ? error.message : String(error)));
-        }
-    }
-
-    async createFolderSafely(folderPath: string): Promise<void> {
-        let currentPath = '';
-        for (const part of folderPath.split('/').filter(p => p.length > 0)) {
-            currentPath = currentPath ? `${currentPath}/${part}` : part;
-            if (this.app.vault.getAbstractFileByPath(currentPath) === null) {
-                await this.app.vault.createFolder(currentPath);
-            }
         }
     }
 

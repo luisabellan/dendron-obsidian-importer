@@ -225,6 +225,83 @@ function rewriteAssetLinks(content, depth, assets) {
   );
 }
 
+// importer.ts
+function joinPath(...parts) {
+  return parts.join("/").replace(/\/+/g, "/").replace(/^\/|\/$/g, "");
+}
+async function ensureFolder(vault, folderPath) {
+  let current = "";
+  for (const part of folderPath.split("/").filter((p) => p.length > 0)) {
+    current = current ? `${current}/${part}` : part;
+    if (!vault.exists(current))
+      await vault.createFolder(current);
+  }
+}
+async function runImport(files, root, options, vault) {
+  const { preserveOriginalNames: preserve } = options;
+  const parsed = parseMappingRules(options.mappingRules);
+  const rules = parsed.rules;
+  const result = { imported: 0, assets: 0, skipped: 0, ignored: 0, ruleErrors: parsed.errors };
+  const assetFiles = /* @__PURE__ */ new Map();
+  if (options.importAssets) {
+    for (const file of files) {
+      const parts = relativeParts(file.relPath);
+      if (isAssetPath(parts))
+        assetFiles.set(parts.join("/"), file);
+    }
+  }
+  const assetPaths = new Set(assetFiles.keys());
+  for (const [rel, file] of assetFiles) {
+    const filePath = joinPath(root, rel);
+    if (vault.exists(filePath)) {
+      result.skipped++;
+      continue;
+    }
+    try {
+      const data = await file.arrayBuffer();
+      await ensureFolder(vault, filePath.slice(0, filePath.lastIndexOf("/")));
+      await vault.createBinary(filePath, data);
+      result.assets++;
+    } catch (error) {
+      console.error("Could not import asset", rel, error);
+      result.skipped++;
+    }
+  }
+  for (const file of files) {
+    const hidden = file.relPath.split("/").some((part) => part.startsWith("."));
+    const target = hidden ? null : targetPath(file.name, preserve, rules);
+    if (!target) {
+      if (!assetPaths.has(relativeParts(file.relPath).join("/")))
+        result.ignored++;
+      continue;
+    }
+    const folderPath = joinPath(root, target.folder);
+    const filePath = joinPath(folderPath, target.fileName);
+    if (vault.exists(filePath)) {
+      result.skipped++;
+      continue;
+    }
+    try {
+      let text = await file.text();
+      if (!preserve)
+        text = rewriteWikilinks(text, rules);
+      if (options.convertTags)
+        text = convertTags(text);
+      if (options.importAssets) {
+        const depth = target.folder ? target.folder.split("/").length : 0;
+        text = rewriteAssetLinks(text, depth, assetPaths);
+      }
+      await ensureFolder(vault, folderPath);
+      await vault.create(filePath, text);
+      result.imported++;
+    } catch (error) {
+      console.error("Could not import", file.relPath, error);
+      result.skipped++;
+    }
+  }
+  return result;
+}
+
 // main.ts
 var DEFAULT_SETTINGS = {
   defaultImportFolder: "Imported from Dendron",
@@ -315,89 +392,33 @@ var DendronImporterPlugin = class extends import_obsidian.Plugin {
   async importFromDendron(files, importFolder) {
     try {
       new import_obsidian.Notice("Starting Dendron import...");
-      const { preserveOriginalNames: preserve, importAssets, convertTags: doTags } = this.settings;
       const root = (0, import_obsidian.normalizePath)(importFolder.trim() || DEFAULT_SETTINGS.defaultImportFolder);
-      const parsed = parseMappingRules(this.settings.mappingRules);
-      const rules = parsed.rules;
-      if (parsed.errors.length > 0) {
-        new import_obsidian.Notice(`Ignored ${parsed.errors.length} invalid mapping rule(s): ${parsed.errors[0]}`);
+      const importFiles = files.map((file) => ({
+        name: file.name,
+        relPath: file.webkitRelativePath || file.name,
+        text: () => file.text(),
+        arrayBuffer: () => file.arrayBuffer()
+      }));
+      const vault = this.app.vault;
+      const result = await runImport(importFiles, root, this.settings, {
+        exists: (path) => vault.getAbstractFileByPath(path) !== null,
+        createFolder: async (path) => {
+          await vault.createFolder(path);
+        },
+        create: async (path, text) => {
+          await vault.create(path, text);
+        },
+        createBinary: async (path, data) => {
+          await vault.createBinary(path, data);
+        }
+      });
+      if (result.ruleErrors.length > 0) {
+        new import_obsidian.Notice(`Ignored ${result.ruleErrors.length} invalid mapping rule(s): ${result.ruleErrors[0]}`);
       }
-      const relOf = (file) => file.webkitRelativePath || file.name;
-      const assetFiles = /* @__PURE__ */ new Map();
-      if (importAssets) {
-        for (const file of files) {
-          const parts = relativeParts(relOf(file));
-          if (isAssetPath(parts))
-            assetFiles.set(parts.join("/"), file);
-        }
-      }
-      const assetPaths = new Set(assetFiles.keys());
-      let imported = 0;
-      let skipped = 0;
-      let ignored = 0;
-      let assets = 0;
-      for (const [rel, file] of assetFiles) {
-        const filePath = (0, import_obsidian.normalizePath)(`${root}/${rel}`);
-        if (this.app.vault.getAbstractFileByPath(filePath)) {
-          skipped++;
-          continue;
-        }
-        try {
-          const data = await file.arrayBuffer();
-          await this.createFolderSafely(filePath.slice(0, filePath.lastIndexOf("/")));
-          await this.app.vault.createBinary(filePath, data);
-          assets++;
-        } catch (error) {
-          console.error("Could not import asset", rel, error);
-          skipped++;
-        }
-      }
-      for (const file of files) {
-        const relPath = relOf(file);
-        const hidden = relPath.split("/").some((part) => part.startsWith("."));
-        const target = hidden ? null : targetPath(file.name, preserve, rules);
-        if (!target) {
-          if (!assetPaths.has(relativeParts(relPath).join("/")))
-            ignored++;
-          continue;
-        }
-        const folderPath = (0, import_obsidian.normalizePath)(target.folder ? `${root}/${target.folder}` : root);
-        const filePath = (0, import_obsidian.normalizePath)(`${folderPath}/${target.fileName}`);
-        if (this.app.vault.getAbstractFileByPath(filePath)) {
-          skipped++;
-          continue;
-        }
-        try {
-          let text = await file.text();
-          if (!preserve)
-            text = rewriteWikilinks(text, rules);
-          if (doTags)
-            text = convertTags(text);
-          if (importAssets) {
-            const depth = target.folder ? target.folder.split("/").length : 0;
-            text = rewriteAssetLinks(text, depth, assetPaths);
-          }
-          await this.createFolderSafely(folderPath);
-          await this.app.vault.create(filePath, text);
-          imported++;
-        } catch (error) {
-          console.error("Could not import", relPath, error);
-          skipped++;
-        }
-      }
-      new import_obsidian.Notice(`Imported ${imported} notes and ${assets} assets, skipped ${skipped} (already exist or failed), ignored ${ignored} other files`);
+      new import_obsidian.Notice(`Imported ${result.imported} notes and ${result.assets} assets, skipped ${result.skipped} (already exist or failed), ignored ${result.ignored} other files`);
     } catch (error) {
       console.error("Import failed:", error);
       new import_obsidian.Notice("Import failed: " + (error instanceof Error ? error.message : String(error)));
-    }
-  }
-  async createFolderSafely(folderPath) {
-    let currentPath = "";
-    for (const part of folderPath.split("/").filter((p) => p.length > 0)) {
-      currentPath = currentPath ? `${currentPath}/${part}` : part;
-      if (this.app.vault.getAbstractFileByPath(currentPath) === null) {
-        await this.app.vault.createFolder(currentPath);
-      }
     }
   }
   async loadSettings() {
