@@ -167,10 +167,12 @@ dendron-obsidian-importer/
 Contributions are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for the full guide. In short:
 
 1. Fork the repository
-2. Create a feature branch
+2. Create a feature branch from `development`
 3. Make your changes
-4. Add tests if applicable
-5. Submit a pull request
+4. Add tests if applicable, and run `pnpm test` and `pnpm build`
+5. Open a pull request against `development`
+
+Work lands on `development`. `main` only moves at release time, when the maintainer merges `development` into `main` and tags the release.
 
 ### Roadmap
 
