@@ -163,7 +163,7 @@ export default class DendronImporterPlugin extends Plugin {
             new Notice(`Imported ${imported}, skipped ${skipped} (already exist or failed), ignored ${ignored} non-note files`);
         } catch (error) {
             console.error('Import failed:', error);
-            new Notice('Import failed: ' + error.message);
+            new Notice('Import failed: ' + (error instanceof Error ? error.message : String(error)));
         }
     }
 
@@ -224,8 +224,6 @@ class DendronImporterSettingTab extends PluginSettingTab {
     display(): void {
         const { containerEl } = this;
         containerEl.empty();
-
-        new Setting(containerEl).setName('Dendron importer').setHeading();
 
         new Setting(containerEl)
             .setName('Default Import Folder')

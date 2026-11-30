@@ -176,7 +176,7 @@ var DendronImporterPlugin = class extends import_obsidian.Plugin {
       new import_obsidian.Notice(`Imported ${imported}, skipped ${skipped} (already exist or failed), ignored ${ignored} non-note files`);
     } catch (error) {
       console.error("Import failed:", error);
-      new import_obsidian.Notice("Import failed: " + error.message);
+      new import_obsidian.Notice("Import failed: " + (error instanceof Error ? error.message : String(error)));
     }
   }
   async createFolderSafely(folderPath) {
@@ -229,7 +229,6 @@ var DendronImporterSettingTab = class extends import_obsidian.PluginSettingTab {
   display() {
     const { containerEl } = this;
     containerEl.empty();
-    new import_obsidian.Setting(containerEl).setName("Dendron importer").setHeading();
     new import_obsidian.Setting(containerEl).setName("Default Import Folder").setDesc("Default folder name for importing Dendron notes").addText((text) => text.setPlaceholder("Imported from Dendron").setValue(this.plugin.settings.defaultImportFolder).onChange(async (value) => {
       this.plugin.settings.defaultImportFolder = value;
       await this.plugin.saveSettings();
