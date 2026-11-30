@@ -207,6 +207,69 @@ describe('all three together', () => {
         expect(vault.texts.get('Imported/Journal/daily.journal.md')).toBe('existing');
         expect(vault.texts.get('Imported/Journal/daily.journal.2023.md')).toBe('#year/2023x ![i](../assets/i.png)');
         expect(vault.binaries.has('Imported/assets/i.png')).toBe(true);
-        expect(result).toEqual({ imported: 1, assets: 1, skipped: 1, ignored: 1, ruleErrors: [] });
+        expect(result).toEqual({ imported: 1, assets: 1, skipped: 1, ignored: 1, renamed: 0, ruleErrors: [] });
+    });
+});
+
+describe('regressions found in review (end to end)', () => {
+    it('fixes alias order for every setting, with paths only when names are not preserved', async () => {
+        const body = 'See [[Plan page|projects.alpha.plan#goals]] and [[projects.alpha.plan]].';
+        const notes = [note('vault/a.md', body), note('vault/projects.alpha.plan.md', 'plan')];
+
+        const keep = new FakeVault();
+        await runImport(notes, ROOT, BASE, keep);
+        expect(keep.texts.get('Imported/a.md')).toBe(
+            'See [[projects.alpha.plan#goals|Plan page]] and [[projects.alpha.plan]].',
+        );
+
+        const short = new FakeVault();
+        await runImport(notes, ROOT, { ...BASE, preserveOriginalNames: false }, short);
+        expect(short.texts.get('Imported/a.md')).toBe(
+            'See [[projects/alpha/plan#goals|Plan page]] and [[projects/alpha/plan]].',
+        );
+    });
+
+    it('never drops a note when two notes map to the same path', async () => {
+        const vault = new FakeVault();
+        const result = await runImport(
+            [
+                note('vault/a.task.md', 'first'),
+                note('vault/b.task.md', 'second'),
+                note('vault/index.md', '[[a.task]] [[Other|b.task]]'),
+            ],
+            ROOT,
+            { ...BASE, preserveOriginalNames: false, mappingRules: 'a => Archive\nb => Archive' },
+            vault,
+        );
+        expect(vault.texts.get('Imported/Archive/a.task.md')).toBe('first');
+        expect(vault.texts.get('Imported/Archive/b.task.md')).toBe('second');
+        expect(vault.texts.has('Imported/Archive/task.md')).toBe(false);
+        expect(vault.texts.get('Imported/index.md')).toBe('[[Archive/a.task]] [[Archive/b.task|Other]]');
+        expect(result).toMatchObject({ imported: 3, skipped: 0, renamed: 2 });
+    });
+
+    it('treats paths that differ only in case as the same path', async () => {
+        const vault = new FakeVault();
+        const result = await runImport(
+            [note('vault/a.Task.md', 'one'), note('vault/b.task.md', 'two')],
+            ROOT,
+            { ...BASE, preserveOriginalNames: false, mappingRules: 'a => X\nb => X' },
+            vault,
+        );
+        expect(vault.texts.size).toBe(2);
+        expect(result.renamed).toBe(2);
+    });
+
+    it('does not rename anything when there is no clash', async () => {
+        const vault = new FakeVault();
+        const result = await runImport(
+            [note('vault/a.task.md', 'x'), note('vault/b.job.md', 'y')],
+            ROOT,
+            { ...BASE, preserveOriginalNames: false },
+            vault,
+        );
+        expect(vault.texts.has('Imported/a/task.md')).toBe(true);
+        expect(vault.texts.has('Imported/b/job.md')).toBe(true);
+        expect(result.renamed).toBe(0);
     });
 });

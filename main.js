@@ -90,10 +90,12 @@ function targetPath(fileName, preserveOriginalNames, rules = []) {
     fileName: preserveOriginalNames ? sanitize(fileName) : `${sanitize(leaf)}.md`
   };
 }
-function rewriteWikilinks(content, rules = []) {
-  return content.replace(/\[\[([^[\]\n]+)\]\]/g, (match, inner) => {
+function rewriteWikilinks(content, rules = [], options = {}) {
+  const rewritePaths = options.rewritePaths !== false;
+  return content.replace(/\[\[([^[\]\n]+)\]\]/g, (_match, inner) => {
+    var _a;
     const pipe = inner.indexOf("|");
-    const alias = pipe >= 0 ? inner.slice(0, pipe + 1) : "";
+    const alias = pipe >= 0 ? inner.slice(0, pipe) : "";
     let target = pipe >= 0 ? inner.slice(pipe + 1) : inner;
     const hash = target.indexOf("#");
     const anchor = hash >= 0 ? target.slice(hash) : "";
@@ -101,12 +103,16 @@ function rewriteWikilinks(content, rules = []) {
       target = target.slice(0, hash);
     target = target.replace(/^dendron:\/\/[^/]+\//, "");
     const segments = target.split(".").filter((s) => s.length > 0);
-    if (segments.length === 0)
-      return match;
-    if (!target.includes(".") && !findRule(segments, rules))
-      return match;
-    const path = [...folderSegmentsFor(segments, rules), sanitize(segments[segments.length - 1])].join("/");
-    return `[[${alias}${path}${anchor}]]`;
+    let path = target;
+    if (rewritePaths && segments.length > 0) {
+      const override = (_a = options.finalPaths) == null ? void 0 : _a.get(segments.join("."));
+      if (override !== void 0) {
+        path = override;
+      } else if (target.includes(".") || findRule(segments, rules)) {
+        path = [...folderSegmentsFor(segments, rules), sanitize(segments[segments.length - 1])].join("/");
+      }
+    }
+    return `[[${path}${anchor}${alias ? `|${alias}` : ""}]]`;
   });
 }
 var TAG_TOKEN = /^[\p{L}\p{N}_\-/.]+$/u;
@@ -155,7 +161,7 @@ function convertFrontmatterTags(lines) {
 }
 var HASHTAG = /(^|\s)#([\p{L}\p{N}_-]+(?:\.[\p{L}\p{N}_-]+)+)(?![\p{L}\p{N}_/-])/gu;
 function convertInlineTags(line) {
-  return line.split(/(`[^`\n]*`)/).map(
+  return line.split(/(`[^`\n]*`|\[\[[^\]\n]*\]\]|\]\([^)\n]*\))/).map(
     (part, i) => i % 2 === 1 ? part : part.replace(HASHTAG, (m, lead, tag) => `${lead}#${dotsToSlashes(tag)}`)
   ).join("");
 }
@@ -163,28 +169,38 @@ function convertTags(content) {
   const lines = content.split("\n");
   let start = 0;
   const result = [];
-  if (lines[0] === "---") {
-    const end = lines.indexOf("---", 1);
+  if (lines[0].replace(/\r$/, "") === "---") {
+    const end = lines.findIndex((line, i) => i > 0 && line.replace(/\r$/, "") === "---");
     if (end > 0) {
-      result.push("---", ...convertFrontmatterTags(lines.slice(1, end)), "---");
+      const inner = lines.slice(1, end);
+      const converted = convertFrontmatterTags(inner.map((l) => l.replace(/\r$/, "")));
+      result.push(
+        lines[0],
+        ...converted.map((l, i) => inner[i].endsWith("\r") ? `${l}\r` : l),
+        lines[end]
+      );
       start = end + 1;
     }
   }
+  if (result.length > 0 && start >= lines.length)
+    return result.join("\n");
+  const rest = transformOutsideCode(lines.slice(start).join("\n"), convertInlineTags);
+  return result.length > 0 ? `${result.join("\n")}
+${rest}` : rest;
+}
+function transformOutsideCode(content, fn) {
   let fence = null;
-  for (let i = start; i < lines.length; i++) {
-    const line = lines[i];
+  return content.split("\n").map((line) => {
     const marker = /^\s*(```|~~~)/.exec(line);
     if (marker) {
       if (fence === null)
         fence = marker[1];
       else if (marker[1] === fence)
         fence = null;
-      result.push(line);
-      continue;
+      return line;
     }
-    result.push(fence === null ? convertInlineTags(line) : line);
-  }
-  return result.join("\n");
+    return fence === null ? fn(line) : line;
+  }).join("\n");
 }
 function isHidden(parts) {
   return parts.some((p) => p.startsWith("."));
@@ -209,20 +225,29 @@ function rewriteAssetLinks(content, depth, assets) {
   if (depth <= 0 || assets.size === 0)
     return content;
   const up = "../".repeat(depth);
-  return content.replace(
-    /(!?\[[^\]\n]*\])\((<[^>\n]+>|[^)\s]+)(\s+"[^"\n]*")?\)/g,
-    (match, label, rawTarget, title) => {
-      const wrapped = rawTarget.startsWith("<");
-      const target = wrapped ? rawTarget.slice(1, -1) : rawTarget;
-      if (/^[a-z][a-z0-9+.-]*:/i.test(target) || target.startsWith("#"))
-        return match;
-      const trimmed = target.replace(/^\.?\//, "");
-      if (!assets.has(safeDecode(trimmed)))
-        return match;
-      const next = `${up}${trimmed}`;
-      return `${label}(${wrapped ? `<${next}>` : next}${title != null ? title : ""})`;
-    }
+  const rewriteLine = (line) => (
+    // inline code spans are odd-numbered parts and stay as written
+    line.split(/(`[^`\n]*`)/).map(
+      (part, i) => i % 2 === 1 ? part : part.replace(
+        /(!?\[[^\]\n]*\])\((<[^>\n]+>|[^)\s]+)(\s+"[^"\n]*")?\)/g,
+        (match, label, rawTarget, title) => {
+          const wrapped = rawTarget.startsWith("<");
+          const target = wrapped ? rawTarget.slice(1, -1) : rawTarget;
+          if (/^[a-z][a-z0-9+.-]*:/i.test(target) || target.startsWith("#"))
+            return match;
+          const cut = target.search(/[#?]/);
+          const pathPart = cut >= 0 ? target.slice(0, cut) : target;
+          const suffix = cut >= 0 ? target.slice(cut) : "";
+          const trimmed = pathPart.replace(/^\.?\//, "");
+          if (!assets.has(safeDecode(trimmed)))
+            return match;
+          const next = `${up}${trimmed}${suffix}`;
+          return `${label}(${wrapped ? `<${next}>` : next}${title != null ? title : ""})`;
+        }
+      )
+    ).join("")
   );
+  return transformOutsideCode(content, rewriteLine);
 }
 
 // importer.ts
@@ -241,7 +266,14 @@ async function runImport(files, root, options, vault) {
   const { preserveOriginalNames: preserve } = options;
   const parsed = parseMappingRules(options.mappingRules);
   const rules = parsed.rules;
-  const result = { imported: 0, assets: 0, skipped: 0, ignored: 0, ruleErrors: parsed.errors };
+  const result = {
+    imported: 0,
+    assets: 0,
+    skipped: 0,
+    ignored: 0,
+    renamed: 0,
+    ruleErrors: parsed.errors
+  };
   const assetFiles = /* @__PURE__ */ new Map();
   if (options.importAssets) {
     for (const file of files) {
@@ -267,9 +299,41 @@ async function runImport(files, root, options, vault) {
       result.skipped++;
     }
   }
+  const plans = /* @__PURE__ */ new Map();
+  const byPath = /* @__PURE__ */ new Map();
   for (const file of files) {
     const hidden = file.relPath.split("/").some((part) => part.startsWith("."));
     const target = hidden ? null : targetPath(file.name, preserve, rules);
+    if (!target)
+      continue;
+    plans.set(file, target);
+    const key = `${target.folder}/${target.fileName}`.toLowerCase();
+    const group = byPath.get(key);
+    if (group)
+      group.push(file);
+    else
+      byPath.set(key, [file]);
+  }
+  for (const group of byPath.values()) {
+    if (group.length < 2)
+      continue;
+    for (const file of group) {
+      const full = targetPath(file.name, true, rules);
+      if (full) {
+        plans.set(file, full);
+        result.renamed++;
+      }
+    }
+  }
+  const finalPaths = /* @__PURE__ */ new Map();
+  for (const [file, target] of plans) {
+    finalPaths.set(
+      file.name.replace(/\.md$/i, ""),
+      `${target.folder ? `${target.folder}/` : ""}${target.fileName.replace(/\.md$/i, "")}`
+    );
+  }
+  for (const file of files) {
+    const target = plans.get(file);
     if (!target) {
       if (!assetPaths.has(relativeParts(file.relPath).join("/")))
         result.ignored++;
@@ -283,8 +347,7 @@ async function runImport(files, root, options, vault) {
     }
     try {
       let text = await file.text();
-      if (!preserve)
-        text = rewriteWikilinks(text, rules);
+      text = rewriteWikilinks(text, rules, { rewritePaths: !preserve, finalPaths });
       if (options.convertTags)
         text = convertTags(text);
       if (options.importAssets) {
@@ -415,7 +478,8 @@ var DendronImporterPlugin = class extends import_obsidian.Plugin {
       if (result.ruleErrors.length > 0) {
         new import_obsidian.Notice(`Ignored ${result.ruleErrors.length} invalid mapping rule(s): ${result.ruleErrors[0]}`);
       }
-      new import_obsidian.Notice(`Imported ${result.imported} notes and ${result.assets} assets, skipped ${result.skipped} (already exist or failed), ignored ${result.ignored} other files`);
+      const renamed = result.renamed > 0 ? `, ${result.renamed} kept their full name to avoid clashes` : "";
+      new import_obsidian.Notice(`Imported ${result.imported} notes and ${result.assets} assets, skipped ${result.skipped} (already exist or failed), ignored ${result.ignored} other files${renamed}`);
     } catch (error) {
       console.error("Import failed:", error);
       new import_obsidian.Notice("Import failed: " + (error instanceof Error ? error.message : String(error)));

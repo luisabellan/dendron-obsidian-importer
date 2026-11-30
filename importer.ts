@@ -3,6 +3,7 @@
 
 import {
     MappingRule,
+    TargetPath,
     convertTags,
     isAssetPath,
     parseMappingRules,
@@ -40,6 +41,8 @@ export interface ImportResult {
     assets: number;
     skipped: number;
     ignored: number;
+    /** Notes that kept their full name because another note would have used the same path. */
+    renamed: number;
     ruleErrors: string[];
 }
 
@@ -64,7 +67,14 @@ export async function runImport(
     const { preserveOriginalNames: preserve } = options;
     const parsed = parseMappingRules(options.mappingRules);
     const rules: MappingRule[] = parsed.rules;
-    const result: ImportResult = { imported: 0, assets: 0, skipped: 0, ignored: 0, ruleErrors: parsed.errors };
+    const result: ImportResult = {
+        imported: 0,
+        assets: 0,
+        skipped: 0,
+        ignored: 0,
+        renamed: 0,
+        ruleErrors: parsed.errors,
+    };
 
     // Assets: files under the vault's top-level assets/ folder.
     const assetFiles = new Map<string, ImportFile>();
@@ -93,9 +103,41 @@ export async function runImport(
         }
     }
 
+    // Decide every note's destination up front. With leaf names (and especially custom
+    // rules) two notes can map to the same path, which would silently drop the second one;
+    // such notes keep their full Dendron name instead, and links use the same final paths.
+    const plans = new Map<ImportFile, TargetPath>();
+    const byPath = new Map<string, ImportFile[]>();
     for (const file of files) {
         const hidden = file.relPath.split('/').some(part => part.startsWith('.'));
         const target = hidden ? null : targetPath(file.name, preserve, rules);
+        if (!target) continue;
+        plans.set(file, target);
+        const key = `${target.folder}/${target.fileName}`.toLowerCase();
+        const group = byPath.get(key);
+        if (group) group.push(file);
+        else byPath.set(key, [file]);
+    }
+    for (const group of byPath.values()) {
+        if (group.length < 2) continue;
+        for (const file of group) {
+            const full = targetPath(file.name, true, rules);
+            if (full) {
+                plans.set(file, full);
+                result.renamed++;
+            }
+        }
+    }
+    const finalPaths = new Map<string, string>();
+    for (const [file, target] of plans) {
+        finalPaths.set(
+            file.name.replace(/\.md$/i, ''),
+            `${target.folder ? `${target.folder}/` : ''}${target.fileName.replace(/\.md$/i, '')}`,
+        );
+    }
+
+    for (const file of files) {
+        const target = plans.get(file);
         if (!target) {
             if (!assetPaths.has(relativeParts(file.relPath).join('/'))) result.ignored++;
             continue;
@@ -110,7 +152,9 @@ export async function runImport(
 
         try {
             let text = await file.text();
-            if (!preserve) text = rewriteWikilinks(text, rules);
+            // always fix alias order (Dendron [[alias|target]] -> Obsidian [[target|alias]]);
+            // rewrite targets to paths only when notes were renamed to their leaf names
+            text = rewriteWikilinks(text, rules, { rewritePaths: !preserve, finalPaths });
             if (options.convertTags) text = convertTags(text);
             if (options.importAssets) {
                 const depth = target.folder ? target.folder.split('/').length : 0;

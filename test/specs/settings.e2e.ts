@@ -101,22 +101,30 @@ describe("custom mapping rules in a real Obsidian", () => {
 
     it("rewrites wikilinks to the mapped paths and Obsidian resolves them to those exact files", async () => {
         const links = await browser.executeObsidian(({ app }, notes) => {
-            const out: { note: string; link: string; target: string | null }[] = [];
+            const out: { note: string; link: string; target: string | null; text: string }[] = [];
             for (const p of notes) {
                 const f = app.vault.getAbstractFileByPath(p);
                 const cache = f ? app.metadataCache.getFileCache(f as never) : null;
                 for (const l of cache?.links ?? []) {
-                    out.push({ note: p, link: l.link, target: app.metadataCache.getFirstLinkpathDest(l.link, p)?.path ?? null });
+                    out.push({
+                        note: p,
+                        link: l.link,
+                        target: app.metadataCache.getFirstLinkpathDest(l.link.split("#")[0], p)?.path ?? null,
+                        text: l.displayText ?? "",
+                    });
                 }
             }
             return out;
         }, [DAILY, PLAN]);
-        expect(links).toEqual([
+        expect(links.map(l => ({ note: l.note, link: l.link.split("#")[0], target: l.target }))).toEqual([
             { note: DAILY, link: "Work/Projects/alpha/plan", target: PLAN },
+            { note: DAILY, link: "Work/Projects/alpha/plan", target: PLAN }, // the alias link
             { note: PLAN, link: "Journal/2023/01/15", target: DAILY },
         ]);
         // exact path, not just Obsidian's file-name fallback
-        for (const l of links) expect(`${ROOT}/${l.link}.md`).toBe(l.target);
+        for (const l of links) expect(`${ROOT}/${l.link.split("#")[0]}.md`).toBe(l.target);
+        // [[Plan page|projects.alpha.plan#goals]] keeps its alias as the display text
+        expect(links.find(l => l.text === "Plan page")?.link).toBe("Work/Projects/alpha/plan#goals");
     });
 
     it("still converts tags and copies assets alongside the mapping", async () => {

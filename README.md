@@ -58,6 +58,10 @@ The picker uses your system's folder dialog and reads the files in the browser, 
 
 Link forms handled when rewriting: `[[a.b.c]]`, `[[alias|a.b.c]]`, `[[a.b.c#anchor]]`, embeds (`![[a.b.c]]`) and `[[dendron://vault/a.b.c]]`.
 
+Aliases are converted in both modes. Dendron writes the alias first, `[[Plan page|projects.alpha.plan]]`, but Obsidian writes the target first, so the importer turns it into `[[projects.alpha.plan|Plan page]]` (or `[[projects/alpha/plan|Plan page]]` with **Preserve Original Filenames** off). Anchors stay with the target: `[[Plan page|a.b#goals]]` becomes `[[a/b#goals|Plan page]]`.
+
+If two notes would end up at the same path, for example `a.task` and `b.task` both mapped to `Archive`, neither is dropped: they keep their full names (`Archive/a.task.md`, `Archive/b.task.md`), links to them follow, and the final notice says how many kept their full name.
+
 ## Settings
 
 Access plugin settings via **Settings > Dendron Importer**:
