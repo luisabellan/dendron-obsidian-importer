@@ -74,6 +74,8 @@ Dendron keeps attachments in the vault's top-level `assets/` folder. With **Impo
 
 Because notes move from the vault root into nested folders, relative links need a `../` for each folder level. The importer rewrites Markdown links and images that point to a copied asset: `![x](assets/a.png)` in `a/b/note.md` becomes `![x](../../assets/a.png)`. It handles `assets/...`, `./assets/...`, `/assets/...`, `<...>` wrapped paths, `%20`-encoded paths and `"title"` suffixes. External links, anchors and links to files that were not copied are left alone. HTML `<img>` tags are not rewritten.
 
+Obsidian itself does not need the `../`: it also matches links by file name, so it resolved asset links with the wrong number of `../` (even ones that escape the vault) in the end-to-end tests on Obsidian 1.4.16 and 1.15.1. The rewrite is there so the links are also correct as plain relative paths for GitHub, VS Code and other Markdown tools.
+
 ### Tags
 
 With **Convert tags** on, hierarchy dots become slashes because Obsidian nests tags with `/`: `#lang.ts` becomes `#lang/ts`. This applies to inline hashtags and to `tags:` in frontmatter (a single value, `[a.b, c]` or a `- a.b` list). Fenced code, inline code, headings, links and anchors are skipped, and frontmatter in any other shape is left untouched.
@@ -169,6 +171,16 @@ Contributions are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for the full g
 3. Make your changes
 4. Add tests if applicable
 5. Submit a pull request
+
+### Roadmap
+
+Asset import, tag conversion and custom mapping rules are done. Known gaps and ideas:
+
+- [ ] **HTML images** - rewrite `<img src="assets/...">` tags like Markdown images
+- [ ] **Dendron user tags** - convert `@name` user tags
+- [ ] **Skip or merge rules** - mapping rules that ignore a branch of the hierarchy
+- [ ] **Folder picker test** - the end-to-end tests call the import directly; the picker dialog itself is untested
+- [ ] **Obsidian 1.4.0 exactly** - tests cover 1.4.16 and the latest; 1.4.0 needs an Insiders download
 
 ## Troubleshooting
 
