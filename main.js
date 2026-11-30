@@ -54,7 +54,7 @@ function targetPath(fileName, preserveOriginalNames) {
   };
 }
 function rewriteWikilinks(content) {
-  return content.replace(/\[\[([^\[\]\n]+)\]\]/g, (match, inner) => {
+  return content.replace(/\[\[([^[\]\n]+)\]\]/g, (match, inner) => {
     const pipe = inner.indexOf("|");
     const alias = pipe >= 0 ? inner.slice(0, pipe + 1) : "";
     let target = pipe >= 0 ? inner.slice(pipe + 1) : inner;
@@ -111,13 +111,13 @@ var DendronImportModal = class extends import_obsidian.Modal {
     const buttonContainer = contentEl.createDiv({ cls: "modal-button-container" });
     buttonContainer.createEl("button", { text: "Cancel" }).addEventListener("click", () => this.close());
     const importBtn = buttonContainer.createEl("button", { text: "Import", cls: "mod-cta" });
-    importBtn.addEventListener("click", async () => {
+    importBtn.addEventListener("click", () => {
       if (this.files.length === 0) {
         new import_obsidian.Notice("Please pick your Dendron vault folder");
         return;
       }
       this.close();
-      await this.plugin.importFromDendron(this.files, this.importFolder);
+      void this.plugin.importFromDendron(this.files, this.importFolder);
     });
   }
   onClose() {
@@ -189,7 +189,8 @@ var DendronImporterPlugin = class extends import_obsidian.Plugin {
     }
   }
   async loadSettings() {
-    this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+    const data = await this.loadData();
+    this.settings = Object.assign({}, DEFAULT_SETTINGS, data);
   }
   async saveSettings() {
     await this.saveData(this.settings);
@@ -203,7 +204,7 @@ var DendronImporterSettingTab = class extends import_obsidian.PluginSettingTab {
   display() {
     const { containerEl } = this;
     containerEl.empty();
-    containerEl.createEl("h2", { text: "Dendron Importer Settings" });
+    new import_obsidian.Setting(containerEl).setName("Dendron importer").setHeading();
     new import_obsidian.Setting(containerEl).setName("Default Import Folder").setDesc("Default folder name for importing Dendron notes").addText((text) => text.setPlaceholder("Imported from Dendron").setValue(this.plugin.settings.defaultImportFolder).onChange(async (value) => {
       this.plugin.settings.defaultImportFolder = value;
       await this.plugin.saveSettings();
