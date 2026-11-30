@@ -19,6 +19,9 @@ export const config: WebdriverIO.Config = {
     specs: ["./test/specs/**/*.e2e.ts"],
 
     maxInstances: 1, // parallel tests do not work under Appium
+    // The emulator and UiAutomator2 server occasionally die mid-run; retry the spec file with a new session.
+    specFileRetries: 2,
+    specFileRetriesDelay: 20,
     hostname: env.APPIUM_HOST || "localhost",
     port: parseInt(env.APPIUM_PORT || "4723"),
 
@@ -31,6 +34,9 @@ export const config: WebdriverIO.Config = {
         // faster tests; wdio-obsidian-service resets Obsidian when needed
         "appium:noReset": true,
         "appium:adbExecTimeout": 60 * 1000,
+        // The emulator can crash while saving its quick-boot snapshot on shutdown (a bad
+        // function call in its network simulator). We never need the snapshot, so skip it.
+        "appium:avdArgs": ["-no-snapshot-save", "-no-audio"],
         "appium:avdLaunchTimeout": 300 * 1000,
         "appium:avdReadyTimeout": 300 * 1000,
         "wdio:obsidianOptions": {
