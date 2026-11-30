@@ -160,7 +160,7 @@ dendron-obsidian-importer/
 
 ## Contributing
 
-Contributions are welcome! Please:
+Contributions are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for the full guide. In short:
 
 1. Fork the repository
 2. Create a feature branch
