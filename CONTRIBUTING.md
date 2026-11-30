@@ -35,9 +35,11 @@ pnpm build   # type-check and production build
 
 - `convert.ts`: pure conversion logic (name parsing, mapping rules, wikilinks, tags, asset links). No Obsidian API, so it is unit-tested directly.
 - `convert.test.ts`: tests for everything in `convert.ts`.
-- `main.ts`: the plugin UI, settings and the import flow.
+- `importer.ts`: the import flow (assets, tags, mapping rules, overwrite protection), written against a small vault interface instead of the Obsidian API.
+- `importer.test.ts`: end-to-end tests that run the import against an in-memory vault.
+- `main.ts`: the plugin UI and settings, and the adapter from Obsidian's vault and `File` objects to `importer.ts`.
 
-Put new conversion behaviour in `convert.ts` with tests, and keep `main.ts` thin.
+Put new conversion behaviour in `convert.ts` or `importer.ts` with tests, and keep `main.ts` thin.
 
 ## Making a change
 

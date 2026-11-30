@@ -148,8 +148,10 @@ pnpm build
 ```
 dendron-obsidian-importer/
 ├── main.ts              # Plugin UI and import flow
-├── convert.ts           # Pure name and link conversion
+├── convert.ts           # Pure name, link, tag and asset conversion
 ├── convert.test.ts      # Unit tests (vitest)
+├── importer.ts          # Import flow, testable without Obsidian
+├── importer.test.ts     # End-to-end tests on an in-memory vault
 ├── manifest.json        # Plugin metadata
 ├── styles.css          # Plugin styles
 ├── package.json        # Dependencies
