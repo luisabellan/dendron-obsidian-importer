@@ -8,6 +8,12 @@ export interface TargetPath {
     fileName: string;
 }
 
+/** A custom folder mapping: notes under the `from` hierarchy go to the `to` folder. */
+export interface MappingRule {
+    from: string[];
+    to: string[];
+}
+
 const ILLEGAL_CHARS = /[\\/:*?"<>|]/g;
 
 function sanitize(segment: string): string {
@@ -28,14 +34,69 @@ export function parseDendronName(fileName: string): string[] | null {
 }
 
 /**
+ * Parse custom mapping rules, one per line: `daily.journal => Journal/Daily`.
+ * The left side is a Dendron hierarchy prefix (dots), the right side a folder
+ * path (slashes, may be empty for the import root). Blank lines and lines
+ * starting with `#` are ignored. Invalid lines are reported, not applied.
+ */
+export function parseMappingRules(text: string): { rules: MappingRule[]; errors: string[] } {
+    const rules: MappingRule[] = [];
+    const errors: string[] = [];
+    text.split('\n').forEach((raw, index) => {
+        const line = raw.trim();
+        if (line === '' || line.startsWith('#')) return;
+        const arrow = line.indexOf('=>');
+        if (arrow < 0) {
+            errors.push(`Line ${index + 1}: expected "from => to"`);
+            return;
+        }
+        const from = line.slice(0, arrow).trim().split('.').filter(s => s.length > 0);
+        const to = line.slice(arrow + 2).trim().split('/').filter(s => s.length > 0).map(sanitize);
+        if (from.length === 0) {
+            errors.push(`Line ${index + 1}: nothing before "=>"`);
+            return;
+        }
+        rules.push({ from, to });
+    });
+    return { rules, errors };
+}
+
+function findRule(segments: string[], rules: MappingRule[]): MappingRule | null {
+    for (const rule of rules) {
+        if (segments.length >= rule.from.length && rule.from.every((s, i) => segments[i] === s)) {
+            return rule;
+        }
+    }
+    return null;
+}
+
+/**
+ * The single place that decides which folder a note goes to. Both the
+ * written file path and rewritten wikilinks use it, so they cannot drift.
+ * First matching rule wins.
+ */
+function folderSegmentsFor(segments: string[], rules: MappingRule[]): string[] {
+    const rule = findRule(segments, rules);
+    if (rule) {
+        return [...rule.to, ...segments.slice(rule.from.length, -1).map(sanitize)];
+    }
+    return segments.slice(0, -1).map(sanitize);
+}
+
+/**
  * Where a note should be written, relative to the import folder.
  * `a.b.c.md` -> folder `a/b`; the file is `c.md`, or keeps the full
- * `a.b.c.md` when preserveOriginalNames is on.
+ * `a.b.c.md` when preserveOriginalNames is on. Custom rules replace the
+ * matched hierarchy prefix with their target folder.
  */
-export function targetPath(fileName: string, preserveOriginalNames: boolean): TargetPath | null {
+export function targetPath(
+    fileName: string,
+    preserveOriginalNames: boolean,
+    rules: MappingRule[] = [],
+): TargetPath | null {
     const segments = parseDendronName(fileName);
     if (!segments) return null;
-    const folder = segments.slice(0, -1).map(sanitize).join('/');
+    const folder = folderSegmentsFor(segments, rules).join('/');
     const leaf = segments[segments.length - 1];
     return {
         folder,
@@ -50,9 +111,10 @@ export function targetPath(fileName: string, preserveOriginalNames: boolean): Ta
  *   [[alias|a.b.c]]      -> [[alias|a/b/c]]
  *   [[a.b.c#anchor]]     -> [[a/b/c#anchor]]
  *   [[dendron://v/a.b]]  -> [[a/b]]
- * Embeds (![[...]]) are handled the same way. Targets without dots are untouched.
+ * Embeds (![[...]]) are handled the same way. Targets without dots are
+ * untouched unless a custom mapping rule applies to them.
  */
-export function rewriteWikilinks(content: string): string {
+export function rewriteWikilinks(content: string, rules: MappingRule[] = []): string {
     return content.replace(/\[\[([^[\]\n]+)\]\]/g, (match, inner: string) => {
         const pipe = inner.indexOf('|');
         const alias = pipe >= 0 ? inner.slice(0, pipe + 1) : '';
@@ -63,9 +125,159 @@ export function rewriteWikilinks(content: string): string {
         if (hash >= 0) target = target.slice(0, hash);
 
         target = target.replace(/^dendron:\/\/[^/]+\//, '');
-        if (!target.includes('.')) return match;
+        const segments = target.split('.').filter(s => s.length > 0);
+        if (segments.length === 0) return match;
+        if (!target.includes('.') && !findRule(segments, rules)) return match;
 
-        const path = target.split('.').filter(s => s.length > 0).map(sanitize).join('/');
+        const path = [...folderSegmentsFor(segments, rules), sanitize(segments[segments.length - 1])].join('/');
         return `[[${alias}${path}${anchor}]]`;
     });
+}
+
+// ---------------------------------------------------------------- tags
+
+const TAG_TOKEN = /^[\p{L}\p{N}_\-/.]+$/u;
+
+function dotsToSlashes(tag: string): string {
+    const segments = tag.split('.');
+    if (segments.length < 2 || segments.some(s => s.length === 0)) return tag;
+    if (segments.every(s => /^\d+$/.test(s))) return tag;
+    return segments.join('/');
+}
+
+function convertFrontmatterTags(lines: string[]): string[] {
+    const out: string[] = [];
+    let inList = false;
+    for (const line of lines) {
+        const scalar = /^(tags:\s*)(.*?)\s*$/.exec(line);
+        if (scalar) {
+            inList = false;
+            const value = scalar[2];
+            if (value === '') {
+                inList = true;
+                out.push(line);
+            } else if (value.startsWith('[') && value.endsWith(']')) {
+                const items = value.slice(1, -1).split(',').map(s => s.trim());
+                const safe = items.every(i => i === '' || /^["']?[\p{L}\p{N}_\-/.]+["']?$/u.test(i));
+                out.push(
+                    safe
+                        ? `${scalar[1]}[${items.map(i => i.replace(/[\p{L}\p{N}_\-/.]+/u, dotsToSlashes)).join(', ')}]`
+                        : line,
+                );
+            } else if (TAG_TOKEN.test(value)) {
+                out.push(`${scalar[1]}${dotsToSlashes(value)}`);
+            } else {
+                out.push(line);
+            }
+            continue;
+        }
+        const item = /^(\s*-\s+)(\S+)\s*$/.exec(line);
+        if (inList && item && TAG_TOKEN.test(item[2])) {
+            out.push(`${item[1]}${dotsToSlashes(item[2])}`);
+            continue;
+        }
+        if (!/^\s*-\s/.test(line)) inList = false;
+        out.push(line);
+    }
+    return out;
+}
+
+const HASHTAG = /(^|\s)#([\p{L}\p{N}_-]+(?:\.[\p{L}\p{N}_-]+)+)(?![\p{L}\p{N}_/-])/gu;
+
+function convertInlineTags(line: string): string {
+    // Leave inline code spans alone.
+    return line
+        .split(/(`[^`\n]*`)/)
+        .map((part, i) =>
+            i % 2 === 1
+                ? part
+                : part.replace(HASHTAG, (m, lead: string, tag: string) => `${lead}#${dotsToSlashes(tag)}`),
+        )
+        .join('');
+}
+
+/**
+ * Convert Dendron tags to Obsidian tags: hierarchy dots become slashes
+ * (`#lang.ts` -> `#lang/ts`) in inline hashtags and in frontmatter `tags:`.
+ * Skips fenced code, inline code, headings, links and anchors; frontmatter
+ * shapes it cannot read safely are left untouched.
+ */
+export function convertTags(content: string): string {
+    const lines = content.split('\n');
+    let start = 0;
+    const result: string[] = [];
+
+    if (lines[0] === '---') {
+        const end = lines.indexOf('---', 1);
+        if (end > 0) {
+            result.push('---', ...convertFrontmatterTags(lines.slice(1, end)), '---');
+            start = end + 1;
+        }
+    }
+
+    let fence: string | null = null;
+    for (let i = start; i < lines.length; i++) {
+        const line = lines[i];
+        const marker = /^\s*(```|~~~)/.exec(line);
+        if (marker) {
+            if (fence === null) fence = marker[1];
+            else if (marker[1] === fence) fence = null;
+            result.push(line);
+            continue;
+        }
+        result.push(fence === null ? convertInlineTags(line) : line);
+    }
+    return result.join('\n');
+}
+
+// -------------------------------------------------------------- assets
+
+function isHidden(parts: string[]): boolean {
+    return parts.some(p => p.startsWith('.'));
+}
+
+/**
+ * Path of a picked file relative to the picked vault folder, as segments.
+ * `webkitRelativePath` starts with the picked folder's own name; drop it.
+ */
+export function relativeParts(relPath: string): string[] {
+    const parts = relPath.split('/').filter(p => p.length > 0);
+    return parts.length > 1 ? parts.slice(1) : parts;
+}
+
+/** Dendron keeps attachments under the vault's top-level `assets/` folder. */
+export function isAssetPath(parts: string[]): boolean {
+    if (parts.length < 2 || parts[0] !== 'assets' || isHidden(parts)) return false;
+    return !parts[parts.length - 1].toLowerCase().endsWith('.schema.yml');
+}
+
+function safeDecode(value: string): string {
+    try {
+        return decodeURI(value);
+    } catch {
+        return value;
+    }
+}
+
+/**
+ * Notes move from the vault root into nested folders, so relative links to
+ * imported assets need `../` once per folder level. Handles `assets/x`,
+ * `./assets/x`, `/assets/x`, `<...>` wrapped and %20 encoded paths, and
+ * `"title"` suffixes. External links, anchors and unknown paths are left alone.
+ */
+export function rewriteAssetLinks(content: string, depth: number, assets: Set<string>): string {
+    if (depth <= 0 || assets.size === 0) return content;
+    const up = '../'.repeat(depth);
+    return content.replace(
+        /(!?\[[^\]\n]*\])\((<[^>\n]+>|[^)\s]+)(\s+"[^"\n]*")?\)/g,
+        (match, label: string, rawTarget: string, title: string | undefined) => {
+            const wrapped = rawTarget.startsWith('<');
+            const target = wrapped ? rawTarget.slice(1, -1) : rawTarget;
+            if (/^[a-z][a-z0-9+.-]*:/i.test(target) || target.startsWith('#')) return match;
+            const trimmed = target.replace(/^\.?\//, '');
+            if (!assets.has(safeDecode(trimmed))) return match;
+            const next = `${up}${trimmed}`;
+            return `${label}(${wrapped ? `<${next}>` : next}${title ?? ''})`;
+        },
+    );
 }
