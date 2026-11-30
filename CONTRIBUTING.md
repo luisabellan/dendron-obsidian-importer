@@ -1,0 +1,63 @@
+# Contributing to Dendron Importer
+
+Thanks for helping. Bug reports, fixes and ideas are all welcome.
+
+## Reporting issues
+
+Open an [issue](https://github.com/luisabellan/dendron-obsidian-importer/issues) with:
+
+- your Obsidian version and platform (desktop or mobile),
+- the plugin version,
+- an example of the Dendron file names or content that went wrong (anonymise anything private),
+- what you expected and what happened. The import notice and the developer console (Ctrl/Cmd+Shift+I) help.
+
+## Setup
+
+You need Node.js and [pnpm](https://pnpm.io). The repo uses pnpm only.
+
+```bash
+git clone https://github.com/luisabellan/dendron-obsidian-importer.git
+cd dendron-obsidian-importer
+pnpm install
+```
+
+To try the plugin, build it and copy `main.js`, `manifest.json` and `styles.css` into `<your vault>/.obsidian/plugins/dendron-importer/`, or clone the repo there. Then reload Obsidian and enable the plugin. Use a test vault, not your real one.
+
+## Commands
+
+```bash
+pnpm dev     # rebuild main.js on change
+pnpm test    # unit tests (vitest)
+pnpm build   # type-check and production build
+```
+
+## Where things live
+
+- `convert.ts`: pure conversion logic (name parsing, mapping rules, wikilinks, tags, asset links). No Obsidian API, so it is unit-tested directly.
+- `convert.test.ts`: tests for everything in `convert.ts`.
+- `main.ts`: the plugin UI, settings and the import flow.
+
+Put new conversion behaviour in `convert.ts` with tests, and keep `main.ts` thin.
+
+## Making a change
+
+1. Fork the repo and create a branch from `main` (for example `feat/short-name` or `fix/short-name`).
+2. Make your change and add or update tests.
+3. Run `pnpm test` and `pnpm build`; both must pass.
+4. Commit `main.js` if the build changed it. It is committed so the repo matches what is released.
+5. Open a pull request against `main` and describe what changed and how you tested it. If you could not test it in a real Obsidian vault, say so.
+
+Guidelines:
+
+- Do not use Obsidian APIs newer than `minAppVersion` in `manifest.json` (currently 1.4.0), unless you guard them or raise the minimum in the same change.
+- Follow the [Obsidian plugin guidelines](https://docs.obsidian.md/Plugins/Releasing/Plugin+guidelines). Avoid `any`, floating promises and heading elements created by hand.
+- Never overwrite existing user notes or files.
+- Do not commit `node_modules`.
+
+## Releases
+
+Releases are made by the maintainer. A tag such as `1.2.0` (matching `manifest.json`) triggers a workflow that builds, attests and publishes `main.js`, `manifest.json` and `styles.css`.
+
+## Conduct
+
+Be kind and assume good faith. Keep discussion on the technical problem.
