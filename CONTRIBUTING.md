@@ -46,11 +46,11 @@ Put new conversion behaviour in `convert.ts` or `importer.ts` with tests, and ke
 
 ## Making a change
 
-1. Fork the repo and create a branch from `main` (for example `feat/short-name` or `fix/short-name`).
+1. Fork the repo and create a branch from `development` (for example `feat/short-name` or `fix/short-name`).
 2. Make your change and add or update tests.
 3. Run `pnpm test` and `pnpm build`; both must pass.
 4. Commit `main.js` if the build changed it. It is committed so the repo matches what is released.
-5. Open a pull request against `main` and describe what changed and how you tested it. If you could not test it in a real Obsidian vault, say so.
+5. Open a pull request against `development` (not `main`) and describe what changed and how you tested it. If you could not test it in a real Obsidian vault, say so.
 
 Guidelines:
 
@@ -59,9 +59,12 @@ Guidelines:
 - Never overwrite existing user notes or files.
 - Do not commit `node_modules`.
 
-## Releases
+## Branches and releases
 
-Releases are made by the maintainer. A tag such as `1.2.0` (matching `manifest.json`) triggers a workflow that builds, attests and publishes `main.js`, `manifest.json` and `styles.css`.
+- `development` is where work lands. Feature and fix branches start from it and are merged back into it by pull request.
+- `main` only moves at release time. The maintainer merges `development` into `main` with a release pull request, so `main` always matches the latest release. `main` stays the repository's default branch because the Obsidian directory reads `manifest.json` from it.
+- Releases are made by the maintainer. A tag such as `1.2.0` (matching `manifest.json`) on `main` triggers a workflow that builds, attests and publishes `main.js`, `manifest.json` and `styles.css`.
+- Urgent fixes to a released version can be branched from `main`, merged into `main`, and then merged back into `development`.
 
 ## Conduct
 
