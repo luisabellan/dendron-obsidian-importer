@@ -79,14 +79,14 @@ class DendronImportModal extends Modal {
             .addEventListener('click', () => this.close());
 
         const importBtn = buttonContainer.createEl('button', { text: 'Import', cls: 'mod-cta' });
-        importBtn.addEventListener('click', async () => {
+        importBtn.addEventListener('click', () => {
             if (this.files.length === 0) {
                 new Notice('Please pick your Dendron vault folder');
                 return;
             }
 
             this.close();
-            await this.plugin.importFromDendron(this.files, this.importFolder);
+            void this.plugin.importFromDendron(this.files, this.importFolder);
         });
     }
 
@@ -177,7 +177,8 @@ export default class DendronImporterPlugin extends Plugin {
     }
 
     async loadSettings() {
-        this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+        const data = (await this.loadData()) as Partial<DendronImporterSettings> | null;
+        this.settings = Object.assign({}, DEFAULT_SETTINGS, data);
     }
 
     async saveSettings() {
@@ -197,7 +198,7 @@ class DendronImporterSettingTab extends PluginSettingTab {
         const { containerEl } = this;
         containerEl.empty();
 
-        containerEl.createEl('h2', { text: 'Dendron Importer Settings' });
+        new Setting(containerEl).setName('Dendron importer').setHeading();
 
         new Setting(containerEl)
             .setName('Default Import Folder')

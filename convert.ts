@@ -53,7 +53,7 @@ export function targetPath(fileName: string, preserveOriginalNames: boolean): Ta
  * Embeds (![[...]]) are handled the same way. Targets without dots are untouched.
  */
 export function rewriteWikilinks(content: string): string {
-    return content.replace(/\[\[([^\[\]\n]+)\]\]/g, (match, inner: string) => {
+    return content.replace(/\[\[([^[\]\n]+)\]\]/g, (match, inner: string) => {
         const pipe = inner.indexOf('|');
         const alias = pipe >= 0 ? inner.slice(0, pipe + 1) : '';
         let target = pipe >= 0 ? inner.slice(pipe + 1) : inner;
