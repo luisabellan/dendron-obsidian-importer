@@ -24,7 +24,7 @@ A plugin that helps you import your notes from Dendron vault with automatic fold
 
 ### From Community Plugins
 
-*Coming soon - pending approval*
+The plugin has been submitted to the Obsidian community directory. Until it is published there, install it manually as described above.
 
 ## Usage
 
