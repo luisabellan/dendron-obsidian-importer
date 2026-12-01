@@ -13,6 +13,8 @@ A plugin that helps you import your notes from Dendron vault with automatic fold
 - 🖼️ **Assets come along** - files in the vault's `assets/` folder are copied and links to them are fixed
 - 🏷️ **Tags converted** - Dendron hierarchy tags (`#a.b`) become Obsidian nested tags (`#a/b`)
 - 🧭 **Custom mapping rules** - choose which folder a branch of your hierarchy lands in
+- ↔️ **Aliases fixed** - Dendron's `[[alias|note]]` becomes Obsidian's `[[note|alias]]`
+- 🧪 **Tested in real Obsidian** - end-to-end tests run on the desktop layout, the phone layout and the Android app
 
 ## Installation
 
@@ -39,13 +41,17 @@ Requires Obsidian 1.4.0 or later.
 3. Choose the destination folder in your Obsidian vault (default `Imported from Dendron`).
 4. Click **Import**. A final notice reports how many notes and assets were imported, how many were skipped, and how many other files were ignored.
 
-The picker uses your system's folder dialog and reads the files in the browser, so it works on desktop and mobile and never writes outside your Obsidian vault.
+The picker uses your system's file dialog and reads the files in the browser, so it never writes outside your Obsidian vault.
+
+**On desktop** you pick the whole Dendron folder, so notes and the `assets/` folder come along.
+
+**On Android** the system picker is a multi-file chooser and cannot select a folder. Select your `.md` notes (long-press one, then tap the others) and import them: the folder hierarchy still comes from the note names. Files in `assets/` live in a different folder, so they cannot be picked together with the notes and are not imported on Android; images stay as links. Importing from the desktop avoids this. iOS has not been tested.
 
 ### Conversion rules
 
 - Each dot in a note name becomes a folder level; the last part is the note.
 - Notes are `.md` files. `root.md`, `*.schema.yml` and hidden folders (such as `.git`) are ignored. Other files are ignored too, except those under `assets/` (see below).
-- Note contents and frontmatter are copied as they are, except for the opt-in conversions described below: wikilink rewriting (**Preserve Original Filenames** off), tag conversion and asset link fixing.
+- Note contents and frontmatter are copied as they are, except for the conversions described below: alias order in wikilinks, wikilink path rewriting (**Preserve Original Filenames** off), tag conversion and asset link fixing.
 - Folder names are the dot segments as written; characters Obsidian does not allow in names (`\ / : * ? " < > |`) become `-`.
 - A note that already exists at the target path is never overwritten.
 
@@ -138,9 +144,17 @@ pnpm install
 # Start development mode
 pnpm dev
 
-# Run the unit tests
+# Run the unit and in-memory import tests (vitest)
 pnpm test
+
+# Run the end-to-end tests in a real, sandboxed Obsidian (build first)
+pnpm build && pnpm test:e2e
+
+# Run them in the Android app in an emulator (needs the Android SDK)
+pnpm test:e2e:android
 ```
+
+The end-to-end tests import a fixture Dendron vault and check what Obsidian itself does with it: folders and files, assets and images, tags, aliases, mapping rules, and the settings tab and import dialog. By default they run on Obsidian 1.4.5 (the oldest version installable without an Insiders account) and the latest, each on the desktop layout and the emulated phone layout, and the first run downloads about 1.5 GB of Obsidian into a gitignored cache. See [CONTRIBUTING.md](CONTRIBUTING.md) for details.
 
 ### Building
 
@@ -153,17 +167,24 @@ pnpm build
 
 ```
 dendron-obsidian-importer/
-├── main.ts              # Plugin UI and import flow
-├── convert.ts           # Pure name, link, tag and asset conversion
-├── convert.test.ts      # Unit tests (vitest)
-├── importer.ts          # Import flow, testable without Obsidian
-├── importer.test.ts     # End-to-end tests on an in-memory vault
-├── manifest.json        # Plugin metadata
-├── styles.css          # Plugin styles
-├── package.json        # Dependencies
-├── tsconfig.json       # TypeScript config
-├── esbuild.config.mjs  # Build configuration
-└── versions.json       # Version history
+├── main.ts                # Plugin UI, settings and adapter to Obsidian's vault
+├── convert.ts             # Pure name, link, alias, tag and asset conversion
+├── convert.test.ts        # Unit tests (vitest)
+├── importer.ts            # Import flow, testable without Obsidian
+├── importer.test.ts       # Import tests on an in-memory vault
+├── test/
+│   ├── fixtures/          # Fixture Dendron vault used by the end-to-end tests
+│   ├── vaults/            # Empty Obsidian vault the tests start from
+│   └── specs/             # End-to-end specs (real Obsidian, phone layout, Android)
+├── wdio.conf.mts          # End-to-end config: desktop and emulated phone
+├── wdio.android.conf.mts  # End-to-end config: Android emulator
+├── CONTRIBUTING.md        # How to contribute, branches and releases
+├── manifest.json          # Plugin metadata
+├── styles.css             # Plugin styles
+├── package.json           # Dependencies
+├── tsconfig.json          # TypeScript config
+├── esbuild.config.mjs     # Build configuration
+└── versions.json          # Version history
 ```
 
 ## Contributing
@@ -182,11 +203,13 @@ Work lands on `development`. `main` only moves at release time, when the maintai
 
 Asset import, tag conversion and custom mapping rules are done. Known gaps and ideas:
 
+- [ ] **Assets on Android** - the Android picker cannot select a folder, so `assets/` cannot be imported there; options are a second "pick attachments" step or importing images from the notes' own folder
 - [ ] **HTML images** - rewrite `<img src="assets/...">` tags like Markdown images
 - [ ] **Dendron user tags** - convert `@name` user tags
 - [ ] **Skip or merge rules** - mapping rules that ignore a branch of the hierarchy
-- [ ] **Folder picker test** - the end-to-end tests call the import directly; the picker dialog itself is untested
-- [ ] **Obsidian 1.4.0 exactly** - tests cover 1.4.16 and the latest; 1.4.0 needs an Insiders download
+- [ ] **Native desktop folder dialog** - the end-to-end tests give the folder input its files directly because the operating-system dialog cannot be automated on desktop (Android's real picker is driven)
+- [ ] **iOS** - not tested
+- [ ] **Obsidian 1.4.0 to 1.4.4** - the oldest tested version is 1.4.5; 1.4.0 to 1.4.4 need an Insiders download
 
 ## Troubleshooting
 
