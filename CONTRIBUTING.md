@@ -32,7 +32,11 @@ pnpm build   # type-check and production build
 pnpm test:e2e  # end-to-end tests in a real, sandboxed Obsidian (needs a build; downloads about 1.5 GB into .obsidian-cache the first time)
 ```
 
-The end-to-end tests import a fixture Dendron vault (`test/fixtures/dendron-vault`) through the real plugin and check what Obsidian does with it. They download Obsidian (an old and the latest version) into a gitignored cache and never touch your own vaults. Run `pnpm build` first, because the tests load the built `main.js`.
+The end-to-end tests import a fixture Dendron vault (`test/fixtures/dendron-vault`) through the real plugin and check what Obsidian does with it: the folders and files written, the assets and images, tags, mapping rules, and the plugin's own screens (the settings tab and the import dialog). They download Obsidian into a gitignored cache and never touch your own vaults. Run `pnpm build` first, because the tests load the built `main.js`.
+
+By default every spec runs on Obsidian 1.4.5 (the oldest version that can be installed without an Insiders account; the manifest's minimum is 1.4.0) and on the latest release, each on the desktop layout and on the emulated phone layout. Narrow it with `OBSIDIAN_VERSIONS="latest/latest"`, `OBSIDIAN_SKIP_MOBILE=1` or `OBSIDIAN_ONLY_MOBILE=1`, and run one spec with `pnpm exec wdio run ./wdio.conf.mts --spec test/specs/ui.e2e.ts`. The native operating-system folder dialog cannot be automated on desktop, so the dialog tests hand the folder input a folder's worth of files and fire its real change event instead.
+
+`pnpm test:e2e:android` runs the same specs in the real Obsidian Android app inside an Android emulator. It needs the Android SDK (`ANDROID_HOME`) and an AVD (set `ANDROID_AVD`, default `Medium_Phone`); Appium starts the emulator, which can take a few minutes the first time.
 
 ## Where things live
 
