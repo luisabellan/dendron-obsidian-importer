@@ -170,6 +170,25 @@ describe("Dendron import in a real Obsidian", () => {
         }
     });
 
+    it("alias links point at the note and show the alias text, not the other way round", async () => {
+        const links = await browser.executeObsidian(({ app }, p) => {
+            const f = app.vault.getAbstractFileByPath(p);
+            const cache = f ? app.metadataCache.getFileCache(f as never) : null;
+            return (cache?.links ?? []).map(l => ({
+                link: l.link,
+                text: l.displayText ?? "",
+                target: app.metadataCache.getFirstLinkpathDest(l.link.split("#")[0], p)?.path ?? null,
+            }));
+        }, DAILY);
+        // Dendron wrote [[Plan page|projects.alpha.plan#goals]]; Obsidian needs [[projects.alpha.plan#goals|Plan page]]
+        const alias = links.find(l => l.text === "Plan page");
+        expect(alias).toBeDefined();
+        expect(alias?.link).toBe("projects.alpha.plan#goals");
+        expect(alias?.target).toBe(PLAN);
+        // and no link is aimed at the alias text itself
+        expect(links.some(l => l.link === "Plan page")).toBe(false);
+    });
+
     it("rewrites wikilinks only when names are not preserved (links resolve by name here)", async () => {
         const target = await browser.executeObsidian(({ app }, p) => {
             const f = app.vault.getAbstractFileByPath(p);

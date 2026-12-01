@@ -73,13 +73,25 @@ describe('rewriteWikilinks', () => {
         expect(rewriteWikilinks('see [[a.b.c]]')).toBe('see [[a/b/c]]');
     });
 
-    it('keeps aliases', () => {
-        expect(rewriteWikilinks('[[My note|a.b.c]]')).toBe('[[My note|a/b/c]]');
+    it('moves the alias after the target (Dendron is alias-first, Obsidian is target-first)', () => {
+        expect(rewriteWikilinks('[[My note|a.b.c]]')).toBe('[[a/b/c|My note]]');
     });
 
-    it('keeps anchors', () => {
+    it('keeps anchors, and the anchor stays with the target', () => {
         expect(rewriteWikilinks('[[a.b.c#intro]]')).toBe('[[a/b/c#intro]]');
-        expect(rewriteWikilinks('[[alias|a.b.c#intro]]')).toBe('[[alias|a/b/c#intro]]');
+        expect(rewriteWikilinks('[[alias|a.b.c#intro]]')).toBe('[[a/b/c#intro|alias]]');
+    });
+
+    it('with rewritePaths off only fixes the alias order and strips the vault prefix', () => {
+        const keep = { rewritePaths: false };
+        expect(rewriteWikilinks('[[My note|a.b.c]]', [], keep)).toBe('[[a.b.c|My note]]');
+        expect(rewriteWikilinks('[[a.b.c]]', [], keep)).toBe('[[a.b.c]]');
+        expect(rewriteWikilinks('[[v|dendron://vault/a.b#x]]', [], keep)).toBe('[[a.b#x|v]]');
+    });
+
+    it('uses a final path override for renamed notes', () => {
+        const finalPaths = new Map([['work.task', 'Archive/work.task']]);
+        expect(rewriteWikilinks('[[Read more|work.task]]', [], { finalPaths })).toBe('[[Archive/work.task|Read more]]');
     });
 
     it('handles embeds and cross-vault links', () => {
@@ -221,5 +233,35 @@ describe('assets', () => {
         const src = '[a](https://x.com/assets/doc.pdf) [b](#h) [c](assets/missing.png) [d](mailto:a@b.c)';
         expect(rewriteAssetLinks(src, 2, assets)).toBe(src);
         expect(rewriteAssetLinks('![x](assets/doc.pdf)', 0, assets)).toBe('![x](assets/doc.pdf)');
+    });
+});
+
+describe('regressions found in review', () => {
+    it('converts frontmatter tags in CRLF files without touching other frontmatter values', () => {
+        const src = '---\r\ntitle: "See #a.b"\r\ntags: [lang.ts, plain]\r\n---\r\nBody #x.y\r\n';
+        expect(convertTags(src)).toBe('---\r\ntitle: "See #a.b"\r\ntags: [lang/ts, plain]\r\n---\r\nBody #x/y\r\n');
+    });
+
+    it('does not add a trailing newline after frontmatter-only content', () => {
+        expect(convertTags('---\ntags: a.b\n---')).toBe('---\ntags: a/b\n---');
+    });
+
+    it('leaves text inside wikilinks and link destinations alone', () => {
+        const src = 'see [[See #a.b]] and [t](x #a.b) and #real.tag';
+        expect(convertTags(src)).toBe('see [[See #a.b]] and [t](x #a.b) and #real/tag');
+    });
+
+    it('keeps a #fragment or ?query on rewritten asset links', () => {
+        const assets = new Set(['assets/doc.pdf']);
+        expect(rewriteAssetLinks('[PDF](assets/doc.pdf#page=2)', 1, assets)).toBe('[PDF](../assets/doc.pdf#page=2)');
+        expect(rewriteAssetLinks('[PDF](assets/doc.pdf?x=1)', 2, assets)).toBe('[PDF](../../assets/doc.pdf?x=1)');
+    });
+
+    it('does not rewrite asset links inside inline code or fenced code', () => {
+        const assets = new Set(['assets/doc.pdf']);
+        const src = ['`[a](assets/doc.pdf)` and [b](assets/doc.pdf)', '```', '[c](assets/doc.pdf)', '```'].join('\n');
+        expect(rewriteAssetLinks(src, 1, assets)).toBe(
+            ['`[a](assets/doc.pdf)` and [b](../assets/doc.pdf)', '```', '[c](assets/doc.pdf)', '```'].join('\n'),
+        );
     });
 });
