@@ -176,7 +176,8 @@ export default class DendronImporterPlugin extends Plugin {
             if (result.ruleErrors.length > 0) {
                 new Notice(`Ignored ${result.ruleErrors.length} invalid mapping rule(s): ${result.ruleErrors[0]}`);
             }
-            new Notice(`Imported ${result.imported} notes and ${result.assets} assets, skipped ${result.skipped} (already exist or failed), ignored ${result.ignored} other files`);
+            const renamed = result.renamed > 0 ? `, ${result.renamed} kept their full name to avoid clashes` : '';
+            new Notice(`Imported ${result.imported} notes and ${result.assets} assets, skipped ${result.skipped} (already exist or failed), ignored ${result.ignored} other files${renamed}`);
         } catch (error) {
             console.error('Import failed:', error);
             new Notice('Import failed: ' + (error instanceof Error ? error.message : String(error)));

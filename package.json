@@ -1,6 +1,6 @@
 {
 	"name": "dendron-importer",
-	"version": "1.2.0",
+	"version": "1.2.1",
 	"description": "Import your Dendron vault notes with automatic folder structure conversion.",
 	"main": "main.js",
 	"scripts": {
