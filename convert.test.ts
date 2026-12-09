@@ -58,6 +58,13 @@ describe('targetPath', () => {
         });
     });
 
+    it('lowercases a capitalised Daily top-level folder', () => {
+        expect(targetPath('Daily.journal.2024.03.15.md', false)).toEqual({
+            folder: 'daily/journal/2024/03',
+            fileName: '15.md',
+        });
+    });
+
     it('replaces characters Obsidian rejects', () => {
         expect(targetPath('a:b.c?.md', false)).toEqual({ folder: 'a-b', fileName: 'c-.md' });
     });
