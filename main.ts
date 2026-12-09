@@ -8,17 +8,27 @@ import {
     SettingDefinitionItem,
     normalizePath
 } from 'obsidian';
-import { rewriteWikilinks, targetPath } from './convert';
+import { parseMappingRules } from './convert';
+import { ImportFile, runImport } from './importer';
 
 interface DendronImporterSettings {
     defaultImportFolder: string;
     preserveOriginalNames: boolean;
+    importAssets: boolean;
+    convertTags: boolean;
+    mappingRules: string;
 }
 
 const DEFAULT_SETTINGS: DendronImporterSettings = {
     defaultImportFolder: 'Imported from Dendron',
-    preserveOriginalNames: true
+    preserveOriginalNames: true,
+    importAssets: true,
+    convertTags: true,
+    mappingRules: ''
 }
+
+const MAPPING_DESC =
+    'One rule per line: "daily.journal => Journal/Daily". Notes whose Dendron name starts with the left side are placed under the folder on the right. First matching rule wins.';
 
 class DendronImportModal extends Modal {
     plugin: DendronImporterPlugin;
@@ -69,6 +79,28 @@ class DendronImportModal extends Modal {
                 toggle.setValue(this.plugin.settings.preserveOriginalNames)
                     .onChange(async (value) => {
                         this.plugin.settings.preserveOriginalNames = value;
+                        await this.plugin.saveSettings();
+                    });
+            });
+
+        new Setting(contentEl)
+            .setName('Import assets')
+            .setDesc('Copy files from the vault\'s assets folder and fix links to them')
+            .addToggle(toggle => {
+                toggle.setValue(this.plugin.settings.importAssets)
+                    .onChange(async (value) => {
+                        this.plugin.settings.importAssets = value;
+                        await this.plugin.saveSettings();
+                    });
+            });
+
+        new Setting(contentEl)
+            .setName('Convert tags')
+            .setDesc('Turn Dendron hierarchy tags (#a.b) into Obsidian nested tags (#a/b)')
+            .addToggle(toggle => {
+                toggle.setValue(this.plugin.settings.convertTags)
+                    .onChange(async (value) => {
+                        this.plugin.settings.convertTags = value;
                         await this.plugin.saveSettings();
                     });
             });
@@ -126,54 +158,29 @@ export default class DendronImporterPlugin extends Plugin {
     async importFromDendron(files: File[], importFolder: string) {
         try {
             new Notice('Starting Dendron import...');
-            const preserve = this.settings.preserveOriginalNames;
             const root = normalizePath(importFolder.trim() || DEFAULT_SETTINGS.defaultImportFolder);
+            const importFiles: ImportFile[] = files.map(file => ({
+                name: file.name,
+                relPath: (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name,
+                text: () => file.text(),
+                arrayBuffer: () => file.arrayBuffer(),
+            }));
+            const vault = this.app.vault;
+            const result = await runImport(importFiles, root, this.settings, {
+                exists: path => vault.getAbstractFileByPath(path) !== null,
+                createFolder: async path => { await vault.createFolder(path); },
+                create: async (path, text) => { await vault.create(path, text); },
+                createBinary: async (path, data) => { await vault.createBinary(path, data); },
+            });
 
-            let imported = 0;
-            let skipped = 0;
-            let ignored = 0;
-
-            for (const file of files) {
-                const relPath = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
-                const hidden = relPath.split('/').some(part => part.startsWith('.'));
-                const target = hidden ? null : targetPath(file.name, preserve);
-                if (!target) {
-                    ignored++;
-                    continue;
-                }
-
-                const folderPath = normalizePath(target.folder ? `${root}/${target.folder}` : root);
-                const filePath = normalizePath(`${folderPath}/${target.fileName}`);
-                if (this.app.vault.getAbstractFileByPath(filePath)) {
-                    skipped++;
-                    continue;
-                }
-
-                try {
-                    const text = await file.text();
-                    await this.createFolderSafely(folderPath);
-                    await this.app.vault.create(filePath, preserve ? text : rewriteWikilinks(text));
-                    imported++;
-                } catch (error) {
-                    console.error('Could not import', relPath, error);
-                    skipped++;
-                }
+            if (result.ruleErrors.length > 0) {
+                new Notice(`Ignored ${result.ruleErrors.length} invalid mapping rule(s): ${result.ruleErrors[0]}`);
             }
-
-            new Notice(`Imported ${imported}, skipped ${skipped} (already exist or failed), ignored ${ignored} non-note files`);
+            const renamed = result.renamed > 0 ? `, ${result.renamed} kept their full name to avoid clashes` : '';
+            new Notice(`Imported ${result.imported} notes and ${result.assets} assets, skipped ${result.skipped} (already exist or failed), ignored ${result.ignored} other files${renamed}`);
         } catch (error) {
             console.error('Import failed:', error);
             new Notice('Import failed: ' + (error instanceof Error ? error.message : String(error)));
-        }
-    }
-
-    async createFolderSafely(folderPath: string): Promise<void> {
-        let currentPath = '';
-        for (const part of folderPath.split('/').filter(p => p.length > 0)) {
-            currentPath = currentPath ? `${currentPath}/${part}` : part;
-            if (this.app.vault.getAbstractFileByPath(currentPath) === null) {
-                await this.app.vault.createFolder(currentPath);
-            }
         }
     }
 
@@ -217,6 +224,38 @@ class DendronImporterSettingTab extends PluginSettingTab {
                     key: 'preserveOriginalNames',
                     defaultValue: DEFAULT_SETTINGS.preserveOriginalNames
                 }
+            },
+            {
+                name: 'Import assets',
+                desc: 'Copy files from the vault\'s assets folder and fix links to them',
+                control: {
+                    type: 'toggle',
+                    key: 'importAssets',
+                    defaultValue: DEFAULT_SETTINGS.importAssets
+                }
+            },
+            {
+                name: 'Convert tags',
+                desc: 'Turn Dendron hierarchy tags (#a.b) into Obsidian nested tags (#a/b)',
+                control: {
+                    type: 'toggle',
+                    key: 'convertTags',
+                    defaultValue: DEFAULT_SETTINGS.convertTags
+                }
+            },
+            {
+                name: 'Custom mapping rules',
+                desc: MAPPING_DESC,
+                control: {
+                    type: 'textarea',
+                    key: 'mappingRules',
+                    placeholder: 'daily.journal => Journal',
+                    defaultValue: DEFAULT_SETTINGS.mappingRules,
+                    validate: (value: string) => {
+                        const { errors } = parseMappingRules(value);
+                        return errors.length > 0 ? errors.join('; ') : undefined;
+                    }
+                }
             }
         ];
     }
@@ -245,5 +284,44 @@ class DendronImporterSettingTab extends PluginSettingTab {
                     this.plugin.settings.preserveOriginalNames = value;
                     await this.plugin.saveSettings();
                 }));
+
+        new Setting(containerEl)
+            .setName('Import assets')
+            .setDesc('Copy files from the vault\'s assets folder and fix links to them')
+            .addToggle(toggle => toggle
+                .setValue(this.plugin.settings.importAssets)
+                .onChange(async (value) => {
+                    this.plugin.settings.importAssets = value;
+                    await this.plugin.saveSettings();
+                }));
+
+        new Setting(containerEl)
+            .setName('Convert tags')
+            .setDesc('Turn Dendron hierarchy tags (#a.b) into Obsidian nested tags (#a/b)')
+            .addToggle(toggle => toggle
+                .setValue(this.plugin.settings.convertTags)
+                .onChange(async (value) => {
+                    this.plugin.settings.convertTags = value;
+                    await this.plugin.saveSettings();
+                }));
+
+        const rulesSetting = new Setting(containerEl)
+            .setName('Custom mapping rules')
+            .setDesc(MAPPING_DESC);
+        const rulesError = rulesSetting.descEl.createDiv({ cls: 'mod-warning' });
+        const showErrors = (value: string) => {
+            const { errors } = parseMappingRules(value);
+            rulesError.setText(errors.join('; '));
+        };
+        rulesSetting.addTextArea(text => {
+            text.setPlaceholder('daily.journal => Journal')
+                .setValue(this.plugin.settings.mappingRules)
+                .onChange(async (value) => {
+                    this.plugin.settings.mappingRules = value;
+                    showErrors(value);
+                    await this.plugin.saveSettings();
+                });
+            showErrors(this.plugin.settings.mappingRules);
+        });
     }
 }
