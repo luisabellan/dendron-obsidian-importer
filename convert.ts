@@ -35,6 +35,8 @@ export function parseDendronName(fileName: string): string[] | null {
 export function targetPath(fileName: string, preserveOriginalNames: boolean): TargetPath | null {
     const segments = parseDendronName(fileName);
     if (!segments) return null;
+    // Obsidian's Daily notes plugin expects a lowercase `daily` folder.
+    if (segments[0].toLowerCase() === 'daily') segments[0] = 'daily';
     const folder = segments.slice(0, -1).map(sanitize).join('/');
     const leaf = segments[segments.length - 1];
     return {
