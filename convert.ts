@@ -80,7 +80,10 @@ function folderSegmentsFor(segments: string[], rules: MappingRule[]): string[] {
     if (rule) {
         return [...rule.to, ...segments.slice(rule.from.length, -1).map(sanitize)];
     }
-    return segments.slice(0, -1).map(sanitize);
+    const folders = segments.slice(0, -1).map(sanitize);
+    // Obsidian's Daily notes plugin expects a lowercase `daily` folder.
+    if (folders[0]?.toLowerCase() === 'daily') folders[0] = 'daily';
+    return folders;
 }
 
 /**
@@ -96,10 +99,7 @@ export function targetPath(
 ): TargetPath | null {
     const segments = parseDendronName(fileName);
     if (!segments) return null;
-
-    // Obsidian's Daily notes plugin expects a lowercase `daily` folder.
-    if (segments[0].toLowerCase() === 'daily') segments[0] = 'daily';
-    const folder = segments.slice(0, -1).map(sanitize).join('/');
+    const folder = folderSegmentsFor(segments, rules).join('/');
     const leaf = segments[segments.length - 1];
     return {
         folder,
